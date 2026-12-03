@@ -1,5 +1,6 @@
 """Deterministic, distance-readable Pillow dashboard; no HA or network imports."""
 
+from collections.abc import Iterator
 from datetime import datetime, time, timedelta
 from functools import lru_cache
 from io import BytesIO
@@ -376,15 +377,18 @@ def _six_days(draw: ImageDraw.ImageDraw, data: DashboardData, now: datetime) -> 
 _OUTLOOK_LEFT = 28
 _OUTLOOK_RIGHT = 1044
 _OUTLOOK_WIDTH = _OUTLOOK_RIGHT - _OUTLOOK_LEFT
+_OUTLOOK_TEXT_TOP = 1087
+_OUTLOOK_TEXT_BOTTOM = 1422
+_OUTLOOK_FONT_SIZES = ((44, 34), (42, 32), (40, 30), (38, 28), (36, 26))
 
 
-def _wrap_outlook(value: str, font: ImageFont.FreeTypeFont, limit: int) -> tuple[list[str], bool]:
-    """Wrap to rendered glyph bounds and report whether any text remains."""
+def _wrap_outlook(value: str, font: ImageFont.FreeTypeFont) -> Iterator[str]:
+    """Wrap words using their rendered width, splitting an oversized token if needed."""
 
     def fits(value: str) -> bool:
-        return font.getbbox(value, anchor="lt")[2] <= _OUTLOOK_WIDTH
+        # Keep glyph measurement bounded even when given a long, unbroken input.
+        return len(value) <= 256 and font.getbbox(value, anchor="lt")[2] <= _OUTLOOK_WIDTH
 
-    lines = []
     line = ""
     for word in value.split():
         candidate = f"{line} {word}" if line else word
@@ -392,52 +396,67 @@ def _wrap_outlook(value: str, font: ImageFont.FreeTypeFont, limit: int) -> tuple
             line = candidate
             continue
         if line:
-            lines.append(line)
-            if len(lines) == limit:
-                return lines, True
-        # A single long token can fill a line without pushing glyphs offscreen.
+            yield line
         while not fits(word):
             end = 1
-            while end < len(word) and fits(word[: end + 1]):
+            while fits(word[: end + 1]):
                 end += 1
-            lines.append(word[:end])
-            if len(lines) == limit:
-                return lines, True
+            yield word[:end]
             word = word[end:]
         line = word
     if line:
-        lines.append(line)
-    return lines, False
+        yield line
 
 
-def _ellipsize(value: str, font: ImageFont.FreeTypeFont) -> str:
-    while font.getbbox(value.rstrip() + "…", anchor="lt")[2] > _OUTLOOK_WIDTH:
-        value = value[:-1]
-    return value.rstrip() + "…"
+def _outlook_block(
+    value: str, size: int, top: int, bottom: int
+) -> tuple[list[tuple[int, str, int]], int] | None:
+    font = _font(size, bold=False)
+    lines = []
+    for line in _wrap_outlook(value, font):
+        line_bottom = top + ceil(font.getbbox(line, anchor="lt")[3])
+        if line_bottom > bottom:
+            return None
+        lines.append((top, line, size))
+        top = line_bottom + max(5, size // 5)
+    return lines, top
 
 
-def _reason_lines(reason: str, limit: int, font: ImageFont.FreeTypeFont) -> list[str]:
-    """Keep the longest fitting prefix of whole sentences."""
+def _outlook_copy(title: str, reason: str) -> list[tuple[int, str, int]]:
+    for headline_size, body_size in _OUTLOOK_FONT_SIZES:
+        headline = _outlook_block(title, headline_size, _OUTLOOK_TEXT_TOP, _OUTLOOK_TEXT_BOTTOM)
+        if headline is None:
+            continue
+        headline_lines, body_top = headline
+        body = _outlook_block(reason, body_size, body_top + 9, _OUTLOOK_TEXT_BOTTOM)
+        if body is not None:
+            return headline_lines + body[0]
+
+    notice = (1395, "Full outlook in Home Assistant", 28)
+    body_bottom = notice[0] - 12
+    headline_size, body_size = _OUTLOOK_FONT_SIZES[-1]
+    headline = _outlook_block(title, headline_size, _OUTLOOK_TEXT_TOP, body_bottom)
+    if headline is None:
+        return [(_OUTLOOK_TEXT_TOP, notice[1], notice[2])]
+
+    headline_lines, body_top = headline
     reason = " ".join(reason.split())
     sentences = split(r"""(?<=[.!?…])(?<!\b[A-Za-z]\.)\s+|(?<=[.!?…]["”\u2019')\]])\s+""", reason)
-    lines: list[str] = []
+    body_lines = []
     for index in range(1, len(sentences) + 1):
-        trial, overflow = _wrap_outlook(" ".join(sentences[:index]), font, limit)
-        if overflow:
-            if not lines:
-                trial[-1] = _ellipsize(trial[-1], font)
-                return trial
+        block = _outlook_block(" ".join(sentences[:index]), body_size, body_top + 9, body_bottom)
+        if block is None:
             break
-        lines = trial
-    return lines
+        body_lines = block[0]
+    return headline_lines + body_lines + [notice]
 
 
 def _outlook(draw: ImageDraw.ImageDraw, data: DashboardData, now: datetime) -> None:
     draw.line((_OUTLOOK_LEFT, 1005, _OUTLOOK_RIGHT, 1005), fill=68, width=3)
-    _text(draw, (_OUTLOOK_LEFT, 1030), "Why this week?", 40)
+    _text(draw, (_OUTLOOK_LEFT, 1030), "Why this week?", 40, bold=False)
     outlook = data.outlook
     if not outlook.title.strip():
-        _text(draw, (_OUTLOOK_LEFT, 1102), "Outlook unavailable", 40)
+        _text(draw, (_OUTLOOK_LEFT, _OUTLOOK_TEXT_TOP), "Outlook unavailable", 40, bold=False)
         return
 
     metadata = "Wattcast"
@@ -446,22 +465,10 @@ def _outlook(draw: ImageDraw.ImageDraw, data: DashboardData, now: datetime) -> N
         metadata += f" · {issued.day} {issued:%b, %H:%M}"
     if outlook.expires is not None and outlook.expires.timestamp() <= now.timestamp():
         metadata += " · Expired"
-    _text(draw, (_OUTLOOK_RIGHT, 1038), metadata, 30, anchor="rt", fill=68)
+    _text(draw, (_OUTLOOK_RIGHT, 1038), metadata, 30, bold=False, anchor="rt", fill=68)
 
-    headline_size, body_size = 44, 34
-    headline_font = _font(headline_size)
-    headline, overflow = _wrap_outlook(outlook.title, headline_font, 2)
-    if overflow:
-        headline[-1] = _ellipsize(headline[-1], headline_font)
-    for index, line in enumerate(headline):
-        _text(draw, (_OUTLOOK_LEFT, 1102 + index * 62), line, headline_size)
-
-    body_top = 1113 + len(headline) * 62
-    body_step = 49
-    body_limit = (1388 - body_top) // body_step + 1
-    body = _reason_lines(outlook.reason, body_limit, _font(body_size, bold=False))
-    for index, line in enumerate(body):
-        _text(draw, (_OUTLOOK_LEFT, body_top + index * body_step), line, body_size, bold=False)
+    for top, line, size in _outlook_copy(outlook.title, outlook.reason):
+        _text(draw, (_OUTLOOK_LEFT, top), line, size, bold=False)
 
 
 _HEADER_RIGHT = 1044

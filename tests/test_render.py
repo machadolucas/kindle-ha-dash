@@ -149,8 +149,8 @@ def test_header_reserved_corner_readable_fonts_and_text_bounds(scenario, battery
         assert right <= 1044
         assert image.crop((700, 20, left - 8, 70)).getextrema() == (136, 255)
     for _, value, size, bold, (left, top, right, bottom) in drawn_text:
-        assert size >= 30, value
-        assert bold or (top > 1100 and size >= 34), value
+        assert size >= (26 if top >= 1087 else 30), value
+        assert bold == (top < 1030), value
         assert 0 <= left <= right <= 1072, (value, left, right)
         assert 0 <= top <= bottom <= 1448, (value, top, bottom)
 
@@ -550,46 +550,72 @@ def test_outlook_without_title_shows_unavailable(drawn_text):
     assert not any(label.startswith("Wattcast") for label in labels)
 
 
-def test_outlook_wraps_headline_and_keeps_only_fitting_complete_sentences(drawn_text):
+def _outlook_labels(drawn_text):
+    content = [call for call in drawn_text if call[0][1] >= 1087]
+    assert all(not bold for _, _, _, bold, _ in content)
+    assert all(
+        25 <= left < right <= 1044 and bottom <= 1422 for *_, (left, _, right, bottom) in content
+    )
+    for previous, following in pairwise(content):
+        assert previous[4][3] < following[4][1]
+    return [call[1] for call in content]
+
+
+@pytest.mark.parametrize("scenario", ["normal", "outlook_long"])
+def test_outlook_fixture_text_fits_in_full(scenario, drawn_text):
+    data = build_scenario(FIXTURES, NOW, scenario)
+    _render.render_dashboard(data, now=NOW)
+    assert " ".join(_outlook_labels(drawn_text)) == f"{data.outlook.title} {data.outlook.reason}"
+
+
+def test_outlook_fits_a_long_finnish_market_explanation(drawn_text):
+    data = build_scenario(FIXTURES, NOW, "normal")
+    outlook = Outlook(
+        title="Wind recovery and milder temperatures ease Finnish prices later in the week",
+        reason=(
+            "A cold and calm start to the week increases electricity demand while limiting "
+            "wind generation in Finland and Sweden. Prices are highest during the weekday "
+            "morning and evening peaks, especially while imports from neighbouring markets "
+            "are constrained. As temperatures rise and stronger winds reach the region, "
+            "additional generation should reduce pressure on the daily averages. "
+            "Import availability and the timing of the change in wind remain the main "
+            "uncertainties, and a delayed recovery could keep individual evening hours "
+            "expensive even as average prices fall toward the weekend."
+        ),
+        issued=NOW,
+    )
+    _render.render_dashboard(replace(data, outlook=outlook), now=NOW)
+    assert " ".join(_outlook_labels(drawn_text)) == f"{outlook.title} {outlook.reason}"
+
+
+def test_extreme_reason_keeps_whole_sentences_with_notice(drawn_text):
     data = build_scenario(FIXTURES, NOW, "normal")
     first = "Wattcast expects “light winds.”"
     second = "Demand stays high."
-    incomplete = "Falling temperatures may add to local demand and push prices higher " * 12 + "."
+    incomplete = "Falling temperatures may add to local demand and push prices higher " * 40 + "."
     outlook = Outlook(
         title="Calm weather and firm demand lift prices as the week begins",
         reason=f"{first} {second} {incomplete}",
         issued=NOW,
     )
     _render.render_dashboard(replace(data, outlook=outlook), now=NOW)
-    content = [call for call in drawn_text if call[0][1] >= 1102]
-    headlines = [call for call in content if call[3]]
-    reason = [call for call in content if not call[3]]
-    assert len(headlines) == 2
-    assert " ".join(call[1] for call in headlines) == outlook.title
-    assert " ".join(call[1] for call in reason) == f"{first} {second}"
-    for previous, following in pairwise(content):
-        assert previous[4][3] < following[4][1]
-    assert all(25 <= left < right <= 1044 for *_, (left, _, right, _) in content)
+    labels = _outlook_labels(drawn_text)
+    assert " ".join(labels[:-1]) == f"{outlook.title} {first} {second}"
+    assert labels[-1] == "Full outlook in Home Assistant"
 
 
-def test_outlook_ellipsizes_a_first_sentence_and_an_unbroken_long_headline(drawn_text):
+def test_unbroken_headline_survives_when_no_reason_sentence_can_fit(drawn_text):
     data = build_scenario(FIXTURES, NOW, "normal")
     outlook = Outlook(
         title="W" * 150,
-        reason="Demand is rising across the region as colder air comes in " * 12 + ".",
+        reason="Demand is rising across the region as colder air comes in " * 40 + ".",
         issued=NOW,
     )
     _render.render_dashboard(replace(data, outlook=outlook), now=NOW)
-    content = [call for call in drawn_text if call[0][1] >= 1102]
-    headlines = [call for call in content if call[3]]
-    reason = [call for call in content if not call[3]]
-    assert len(headlines) == 2 and headlines[-1][1].endswith("…")
-    assert len(reason) >= 3 and reason[-1][1].endswith("…")
-    for previous, following in pairwise(content):
-        assert previous[4][3] < following[4][1]
-    assert all(
-        25 <= left < right <= 1044 and bottom < 1430 for *_, (left, _, right, bottom) in content
-    )
+    labels = _outlook_labels(drawn_text)
+    assert "".join(labels[:-1]) == outlook.title
+    assert len(labels[:-1]) > 2
+    assert labels[-1] == "Full outlook in Home Assistant"
 
 
 def test_running_uses_remaining_time_instead_of_future_schedule_end():
