@@ -5,11 +5,12 @@ from functools import lru_cache
 from io import BytesIO
 from math import ceil, cos, floor, pi, sin
 from pathlib import Path
+from re import split
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from PIL import Image, ImageDraw, ImageFont
 
-from .data import next_hours_prices, six_day_prices
+from .data import six_day_prices
 from .models import DashboardData, Dishwasher, PriceSlot
 
 _FONT_DIR = Path(__file__).parent / "fonts"
@@ -55,7 +56,7 @@ def _fmt(value: float | None, suffix: str = "", digits: int = 1) -> str:
 def _zone(name: str) -> ZoneInfo:
     try:
         return ZoneInfo(name)
-    except (ValueError, ZoneInfoNotFoundError):
+    except ValueError, ZoneInfoNotFoundError:
         return ZoneInfo("Europe/Helsinki")
 
 
@@ -306,19 +307,8 @@ def _bar(
         draw.rectangle(rect, fill=_tier(slot.buy * 100), outline=68, width=width)
 
 
-def _vertical_text(
-    draw: ImageDraw.ImageDraw, center: float, bottom: float, value: str, size: int = 32
-) -> None:
-    """Place a crisp black 90-degree label in its own quarter-hour column."""
-    bounds = _font(size).getbbox(value, anchor="lt")
-    mask = Image.new("1", (ceil(bounds[2] - bounds[0]), ceil(bounds[3] - bounds[1])))
-    ImageDraw.Draw(mask).text((0, 0), value, font=_font(size), fill=1, anchor="lt")
-    mask = mask.rotate(90, expand=True)
-    draw.bitmap((round(center - mask.width / 2), round(bottom - mask.height)), mask, fill=0)
-
-
-def _six_hours(draw: ImageDraw.ImageDraw, data: DashboardData, now: datetime) -> None:
-    slots = next_hours_prices(data.prices.slots, now)
+def _six_days(draw: ImageDraw.ImageDraw, data: DashboardData, now: datetime) -> None:
+    slots = six_day_prices(data.prices.slots, now)
     current = next(
         (
             slot
@@ -327,59 +317,20 @@ def _six_hours(draw: ImageDraw.ImageDraw, data: DashboardData, now: datetime) ->
         ),
         None,
     )
-    _text(draw, (28, 572), "Next 6 hours", 40)
+    _text(draw, (28, 569), "Next 6 days · c/kWh", 40)
     caption = f"now {_fmt(current.buy * 100 if current else None)} c/kWh"
-    _text(draw, (1044, 572), caption, 40, anchor="rt")
-    left, right, top, bottom = 28, 1044, 718, 928
-    low, high = chart_limits(slots)
-
-    def yp(value: float) -> float:
-        return bottom - (value - low) / (high - low) * (bottom - top)
-
-    for tick in range(low, high + 1, 10):
-        draw.line((left, yp(tick), right, yp(tick)), fill=221, width=2)
-    zero = yp(0)
-    start_ts = floor(now.timestamp() / 900) * 900
-    by_start = {slot.start.timestamp(): slot for slot in slots}
-    for index in range(24):
-        instant = start_ts + index * 900
-        slot = by_start.get(instant)
-        # Integer, half-open extents tile all 1,016 pixels with no empty gutter.
-        x0 = left + round(index * (right - left) / 24)
-        x1 = left + round((index + 1) * (right - left) / 24)
-        center = (x0 + x1) / 2
-        if slot:
-            yy = yp(slot.buy * 100)
-            y0, y1 = sorted((yy, zero))
-            _bar(
-                draw,
-                (x0, y0, x1 - 1, max(y0 + 2, y1)),
-                slot,
-            )
-            # The separator occupies bar pixels, rather than creating a gap.
-            draw.line((x1 - 2, y0, x1 - 2, max(y0 + 2, y1)), fill=221, width=2)
-            _vertical_text(draw, center, y0 - 8, _price_label(slot.buy * 100))
-        local = datetime.fromtimestamp(instant, now.tzinfo)
-        if index == 0 or local.minute == 0:
-            _text(draw, (center, 945), local.strftime("%H"), 34, anchor="mt")
-    draw.line((left, zero, right, zero), fill=68, width=3)
-    if not slots:
-        _message(draw, ((left + right) / 2, (top + bottom) / 2), "No prices yet")
-
-
-def _six_days(draw: ImageDraw.ImageDraw, data: DashboardData, now: datetime) -> None:
-    slots = six_day_prices(data.prices.slots, now)
+    _text(draw, (1044, 569), caption, 40, anchor="rt")
+    draw.rectangle((729, 628, 750, 649), fill=0)
+    _text(draw, (760, 623), "official", 30)
+    draw.rectangle((892, 628, 913, 649), fill=204)
+    draw.line((892, 628, 913, 628), fill=68, width=2)
+    _text(draw, (923, 623), "forecast", 30)
     start, _ = day_bounds(now)
     _, end = day_bounds(now, 5)
-    _text(draw, (28, 994), "Next 6 days · c/kWh", 40)
-    draw.rectangle((729, 1005, 750, 1026), fill=0)
-    _text(draw, (760, 1001), "official", 30)
-    draw.rectangle((892, 1005, 913, 1026), fill=204)
-    draw.line((892, 1005, 913, 1005), fill=68, width=2)
-    _text(draw, (923, 1001), "forecast", 30)
-    left, right, top, bottom = 88, 1044, 1080, 1315
     start_ts, end_ts = start.timestamp(), end.timestamp()
     low, high = chart_limits(slots)
+    tick_width = max(_font(30).getlength(str(tick)) for tick in (low, high))
+    left, right, top, bottom = max(88, ceil(40 + tick_width)), 1044, 686, 886
 
     def xp(instant: datetime) -> float:
         return left + (instant.timestamp() - start_ts) / (end_ts - start_ts) * (right - left)
@@ -387,39 +338,130 @@ def _six_days(draw: ImageDraw.ImageDraw, data: DashboardData, now: datetime) -> 
     def yp(value: float) -> float:
         return bottom - (value - low) / (high - low) * (bottom - top)
 
-    step = 10 if high - low <= 60 else 20
+    step = 10 * ceil((high - low) / 60)
     for tick in range(ceil(low / step) * step, high + 1, step):
         yy = yp(tick)
         draw.line((left, yy, right, yy), fill=221, width=2)
         _text(draw, (left - 12, yy), str(tick), 30, anchor="rm")
     zero = yp(0)
     for slot in slots:
-        x0, x1 = xp(slot.start), xp(slot.end) - 1
+        x0, x1 = round(xp(slot.start)), round(xp(slot.end)) - 1
         y0, y1 = sorted((yp(slot.buy * 100), zero))
-        _bar(draw, (x0, y0, max(x0, x1), max(y0 + 1, y1)), slot)
+        _bar(draw, (x0, y0, x1, max(y0 + 1, y1)), slot)
     draw.line((left, zero, right, zero), fill=68, width=2)
     for offset in range(7):
         day_start, day_end = day_bounds(now, offset)
         xx = xp(day_start)
-        draw.line((xx, top, xx, bottom + 9), fill=68, width=4)
+        draw.line((xx, top, xx, bottom + 9), fill=136, width=2)
         if offset == 6:
             continue
         center = (xx + xp(day_end)) / 2
-        _text(draw, (center, 1340), day_start.strftime("%a"), 36, anchor="mt")
+        _text(draw, (center, 907), day_start.strftime("%a"), 36, anchor="mt")
         values = [
             slot.buy * 100
             for slot in slots
             if day_start.timestamp() <= slot.start.timestamp() < day_end.timestamp()
         ]
         label = _price_label(sum(values) / len(values)) if values else "—"
-        _text(draw, (center, 1388), label, 34, anchor="mt")
+        _text(draw, (center, 950), label, 34, anchor="mt")
     # A white halo makes the full-height black line visible over every price tier.
     xx = xp(now)
-    draw.line((xx, top, xx, bottom), fill=255, width=12)
-    draw.line((xx, top, xx, bottom), fill=0, width=4)
-    draw.polygon(((xx - 18, top - 31), (xx + 18, top - 31), (xx, top - 3)), fill=0)
+    draw.line((xx, top, xx, bottom), fill=255, width=8)
+    draw.line((xx, top, xx, bottom), fill=0, width=3)
+    draw.polygon(((xx - 12, top - 21), (xx + 12, top - 21), (xx, top - 2)), fill=0)
     if not slots:
         _message(draw, ((left + right) / 2, (top + bottom) / 2), "No prices yet")
+
+
+_OUTLOOK_LEFT = 28
+_OUTLOOK_RIGHT = 1044
+_OUTLOOK_WIDTH = _OUTLOOK_RIGHT - _OUTLOOK_LEFT
+
+
+def _wrap_outlook(value: str, font: ImageFont.FreeTypeFont, limit: int) -> tuple[list[str], bool]:
+    """Wrap to rendered glyph bounds and report whether any text remains."""
+
+    def fits(value: str) -> bool:
+        return font.getbbox(value, anchor="lt")[2] <= _OUTLOOK_WIDTH
+
+    lines = []
+    line = ""
+    for word in value.split():
+        candidate = f"{line} {word}" if line else word
+        if fits(candidate):
+            line = candidate
+            continue
+        if line:
+            lines.append(line)
+            if len(lines) == limit:
+                return lines, True
+        # A single long token can fill a line without pushing glyphs offscreen.
+        while not fits(word):
+            end = 1
+            while end < len(word) and fits(word[: end + 1]):
+                end += 1
+            lines.append(word[:end])
+            if len(lines) == limit:
+                return lines, True
+            word = word[end:]
+        line = word
+    if line:
+        lines.append(line)
+    return lines, False
+
+
+def _ellipsize(value: str, font: ImageFont.FreeTypeFont) -> str:
+    while font.getbbox(value.rstrip() + "…", anchor="lt")[2] > _OUTLOOK_WIDTH:
+        value = value[:-1]
+    return value.rstrip() + "…"
+
+
+def _reason_lines(reason: str, limit: int, font: ImageFont.FreeTypeFont) -> list[str]:
+    """Keep the longest fitting prefix of whole sentences."""
+    reason = " ".join(reason.split())
+    sentences = split(r"""(?<=[.!?…])(?<!\b[A-Za-z]\.)\s+|(?<=[.!?…]["”\u2019')\]])\s+""", reason)
+    lines: list[str] = []
+    for index in range(1, len(sentences) + 1):
+        trial, overflow = _wrap_outlook(" ".join(sentences[:index]), font, limit)
+        if overflow:
+            if not lines:
+                trial[-1] = _ellipsize(trial[-1], font)
+                return trial
+            break
+        lines = trial
+    return lines
+
+
+def _outlook(draw: ImageDraw.ImageDraw, data: DashboardData, now: datetime) -> None:
+    draw.line((_OUTLOOK_LEFT, 1005, _OUTLOOK_RIGHT, 1005), fill=68, width=3)
+    _text(draw, (_OUTLOOK_LEFT, 1030), "Why this week?", 40)
+    outlook = data.outlook
+    if not outlook.title.strip():
+        _text(draw, (_OUTLOOK_LEFT, 1102), "Outlook unavailable", 40)
+        return
+
+    metadata = "Wattcast"
+    if outlook.issued is not None:
+        issued = outlook.issued.astimezone(now.tzinfo)
+        metadata += f" · {issued.day} {issued:%b, %H:%M}"
+    if outlook.expires is not None and outlook.expires.timestamp() <= now.timestamp():
+        metadata += " · Expired"
+    _text(draw, (_OUTLOOK_RIGHT, 1038), metadata, 30, anchor="rt", fill=68)
+
+    headline_size, body_size = 44, 34
+    headline_font = _font(headline_size)
+    headline, overflow = _wrap_outlook(outlook.title, headline_font, 2)
+    if overflow:
+        headline[-1] = _ellipsize(headline[-1], headline_font)
+    for index, line in enumerate(headline):
+        _text(draw, (_OUTLOOK_LEFT, 1102 + index * 62), line, headline_size)
+
+    body_top = 1113 + len(headline) * 62
+    body_step = 49
+    body_limit = (1388 - body_top) // body_step + 1
+    body = _reason_lines(outlook.reason, body_limit, _font(body_size, bold=False))
+    for index, line in enumerate(body):
+        _text(draw, (_OUTLOOK_LEFT, body_top + index * body_step), line, body_size, bold=False)
 
 
 _HEADER_RIGHT = 1044
@@ -466,8 +508,8 @@ def render_dashboard(
     draw.line((28, 88, 1044, 88), fill=68, width=3)
     _weather(draw, data, now)
     _dishwasher(draw, data, now, next_wake)
-    _six_hours(draw, data, now)
     _six_days(draw, data, now)
+    _outlook(draw, data, now)
     if image.size != (width, height):
         image = image.resize((width, height), Image.Resampling.LANCZOS)
     image = image.point([round(value / 17) * 17 for value in range(256)])

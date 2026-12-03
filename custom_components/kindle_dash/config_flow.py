@@ -147,6 +147,7 @@ class KindleDashOptionsFlow(OptionsFlowWithReload):
                 options["token_generation"] = generation
                 return self.async_create_entry(data=options)
         token = self.config_entry.data["token"]
+        image_path = f"/api/kindle_dash/{token}/image.png"
         return self.async_show_form(
             step_id="init",
             data_schema=options_schema(
@@ -156,7 +157,8 @@ class KindleDashOptionsFlow(OptionsFlowWithReload):
             errors=errors,
             description_placeholders={
                 "token": token,
-                "image_path": f"/api/kindle_dash/{token}/image.png",
+                "image_path": image_path,
+                "preview_path": f"{image_path}?preview=1",
                 "status_path": f"/api/kindle_dash/{token}/status.json",
                 "error": details,
             },

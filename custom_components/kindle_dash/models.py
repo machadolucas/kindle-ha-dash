@@ -42,6 +42,14 @@ class Prices:
 
 
 @dataclass(frozen=True)
+class Outlook:
+    title: str = ""
+    reason: str = ""
+    issued: datetime | None = None
+    expires: datetime | None = None
+
+
+@dataclass(frozen=True)
 class DishwasherPeriod:
     start: datetime
     end: datetime
@@ -75,3 +83,4 @@ class DashboardData:
     prices: Prices = Prices()
     dishwasher: Dishwasher = Dishwasher()
     meta: Meta = Meta()
+    outlook: Outlook = Outlook()

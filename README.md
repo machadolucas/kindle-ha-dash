@@ -2,16 +2,26 @@
 
 Turn an old, jailbroken Kindle into a low-power e-ink dashboard for Home Assistant.
 
-- **`custom_components/kindle_dash`** — a Home Assistant integration that draws a 1072×1448 grayscale PNG (weather, electricity prices for the next 6 hours / today / tomorrow, and when to run the dishwasher) and serves it to the Kindle. It also tells the Kindle how long to sleep, and exposes the Kindle's battery and a "stopped checking in" problem sensor.
+- **`custom_components/kindle_dash`** — a Home Assistant integration that draws a 1072×1448 grayscale PNG (weather, dishwasher timing, a six-day household electricity chart and Wattcast’s Finnish market outlook) and serves it to the Kindle. It also tells the Kindle how long to sleep, and exposes the Kindle's battery and a "stopped checking in" problem sensor.
 - **`kindle/`** — a KUAL extension for the Kindle (tested target: Paperwhite 3 / 7th gen). It wakes on an RTC alarm, turns wifi on only to fetch the image, displays it and suspends again.
 
 ![Preview](docs/preview.png)
+
+## Preview the screen
+
+From the checkout, render a sample with the same fonts, dimensions and grayscale palette as the Kindle:
+
+```sh
+uv run python tools/preview.py --out out/preview.png
+```
+
+Open `out/preview.png` to see your edits. Use `--all` to generate the full set of scenarios, including price spikes and expired or unavailable commentary. For current household data, open **Settings → Devices & services → Kindle dashboard → Configure → Open live preview**. Each visit renders the installed version without recording a Kindle check-in.
 
 ## Requirements
 
 - Home Assistant 2026.11 or newer.
 - A jailbroken Kindle with KUAL (and SSH for installing/debugging).
-- Entities for weather, 15-minute electricity prices (`data_today` / `data_tomorrow` lists of `{start, end, buy}`) and a [load-scheduler](https://github.com/machadolucas/ha-load-scheduler) schedule sensor for the dishwasher. All entity ids are configurable.
+- Entities for weather, 15-minute electricity prices (`data_today` / `data_tomorrow` lists of `{start, end, buy}`) and a [load-scheduler](https://github.com/machadolucas/ha-load-scheduler) schedule sensor for the dishwasher. For the optional **Why this week?** section, select a Wattcast outlook sensor with an English headline and explanation. The default is `sensor.wattcast_fi_outlook`. All entity IDs are configurable.
 
 ## Install the integration (HACS)
 

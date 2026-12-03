@@ -31,6 +31,10 @@ async def test_forecasts_use_response_service_and_configured_sources(hass, confi
     assert all(call["entity_id"] == "weather.forecast_home" for call in calls)
     assert data.weather.temperature == 4.16 and len(data.weather.hourly) == 48
     assert data.meta.battery == 34
+    assert data.outlook.title == "Windier weather eases prices later this week"
+    assert data.outlook.reason == (
+        "More wind generation and milder temperatures reduce pressure on prices."
+    )
 
 
 async def test_stale_humidity_entity_is_not_collected_or_read_from_weather(

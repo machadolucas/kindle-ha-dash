@@ -30,6 +30,7 @@ if _PACKAGE not in sys.modules:
 from importlib import import_module  # noqa: E402
 
 _data = import_module(f"{_PACKAGE}.data")
+_const = import_module(f"{_PACKAGE}.const")
 _models = import_module(f"{_PACKAGE}.models")
 _render = import_module(f"{_PACKAGE}.render")
 SCENARIOS = (
@@ -41,6 +42,9 @@ SCENARIOS = (
     "dishwasher_running",
     "dishwasher_disabled",
     "dishwasher_unknown",
+    "outlook_long",
+    "outlook_expired",
+    "outlook_unavailable",
     "all_unavailable",
 )
 
@@ -59,6 +63,7 @@ def build_scenario(fixtures: Path, now: datetime, scenario: str) -> DashboardDat
     forecast = states["sensor.lvv_price_forecast"]["attributes"]
     dish = states["sensor.dishwasher_schedule"]["attributes"]
     running = states["binary_sensor.dishwasher_running_2"]
+    outlook = states.get(_const.DEFAULT_ENTITIES["outlook_entity"])
     if scenario == "tomorrow_published":
         zone = ZoneInfo(metadata.get("time_zone", "Europe/Helsinki"))
         start, end = _render.day_bounds(now.astimezone(zone), 1)
@@ -107,6 +112,29 @@ def build_scenario(fixtures: Path, now: datetime, scenario: str) -> DashboardDat
     elif scenario == "dishwasher_unknown":
         states["sensor.dishwasher_schedule"]["state"] = "unknown"
         running["state"] = "unknown"
+    elif outlook and scenario == "outlook_long":
+        outlook["attributes"].update(
+            title=(
+                "A stronger wind forecast may bring lower prices over the weekend "
+                "after cold, calm conditions keep prices elevated on working days"
+            ),
+            markdown=(
+                "**Why:** Calm weather and a colder start to the week raise demand while "
+                "limiting wind generation. As temperatures recover and wind production "
+                "strengthens, the evening peaks ease. Changes in import availability "
+                "could still keep some hours expensive even as the daily averages fall.\n\n"
+                "**Main risk:** Stronger winds may arrive later than expected."
+            ),
+            generatedAt=(now.astimezone(UTC) - timedelta(hours=2)).isoformat(),
+            validUntil=(now.astimezone(UTC) + timedelta(days=2)).isoformat(),
+        )
+    elif outlook and scenario == "outlook_expired":
+        outlook["attributes"].update(
+            generatedAt=(now.astimezone(UTC) - timedelta(days=3)).isoformat(),
+            validUntil=(now.astimezone(UTC) - timedelta(hours=1)).isoformat(),
+        )
+    elif outlook and scenario == "outlook_unavailable":
+        outlook["state"] = "unavailable"
     elif scenario == "all_unavailable":
         for entity in states.values():
             entity["state"] = "unavailable"

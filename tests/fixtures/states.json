@@ -6818,6 +6818,15 @@
       "friendly_name": "Dishwasher Running"
     }
   },
+  "sensor.wattcast_fi_outlook": {
+    "state": "2026-11-11T09:00:00+00:00",
+    "attributes": {
+      "title": "Windier weather eases prices later this week",
+      "markdown": "**Why:** More wind generation and milder temperatures reduce pressure on prices.\n\n**Practical:** Look for lower prices in the windy hours.\n\n**Main risk:** A slower wind pickup could delay the change.",
+      "generatedAt": "2026-11-11T09:00:00Z",
+      "validUntil": "2026-11-13T09:00:00Z"
+    }
+  },
   "number.dishwasher_target_runtime": {
     "state": "165.0",
     "attributes": {

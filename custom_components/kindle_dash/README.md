@@ -1,8 +1,8 @@
 # Kindle dashboard
 
-A Home Assistant 2026.11 custom integration for a Kindle Paperwhite 3. It renders
+A Home Assistant 2026.11+ custom integration for a Kindle Paperwhite 3. It renders
 1072×1448 grayscale PNGs containing weather, a prominent dishwasher recommendation,
-and quarter-hour electricity prices. It does not control the dishwasher.
+a six-day hourly household-price graph, and the Wattcast headline and main reason. It does not control the dishwasher.
 
 ## Installation and setup
 
@@ -20,13 +20,10 @@ the last official interval and never replace official prices.
 Open Configure to see the generated token and the full image/status paths. Add
 your Home Assistant base URL before the path, then configure the Kindle client
 with it. Treat the URL as a bearer credential. Regenerate it in Configure if
-needed, then update the client. Use `?preview=1` for browser previews, including
-if supplying battery query parameters: previews never change monitoring or
-full-refresh cadence.
+needed, then update the client. Choose **Open live preview** in Configure to render with current household data. The link uses `?preview=1` so monitoring and full-refresh cadence stay accurate.
 
 The image endpoint accepts optional `battery=0..100`, `charging=0|1`, and a client
-identifier up to 128 characters. Only requests containing battery count as Kindle
-check-ins. Every non-preview image request advances the full-refresh counter;
+identifier up to 128 characters. The presence of a battery or client parameter identifies a Kindle check-in. Every non-preview image request advances the full-refresh counter;
 the first request and every Nth request request a full refresh. Status requests
 never advance it. Rendering errors produce a readable error PNG and a five-minute
 retry instruction.

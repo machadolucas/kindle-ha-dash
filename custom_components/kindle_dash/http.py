@@ -134,6 +134,8 @@ class ImageView(_KindleView):
                 body = await self.hass.async_add_executor_job(
                     partial(render_dashboard, data, now=local_now, next_wake=wake),
                 )
+                if is_kindle and not preview:
+                    _LOGGER.debug("Rendered Kindle check-in image (%d PNG bytes)", len(body))
             except Exception:  # A valid error PNG is part of the wire contract.
                 _LOGGER.exception("Unable to render Kindle dashboard")
                 body = await self.hass.async_add_executor_job(render_error)

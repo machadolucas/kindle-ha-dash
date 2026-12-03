@@ -10,7 +10,13 @@ from zoneinfo import ZoneInfo
 import pytest
 from PIL import Image, ImageDraw
 
-from custom_components.kindle_dash.models import Dishwasher, DishwasherPeriod, PriceSlot
+from custom_components.kindle_dash.models import (
+    Dishwasher,
+    DishwasherPeriod,
+    Outlook,
+    Prices,
+    PriceSlot,
+)
 from custom_components.kindle_dash.render import chart_limits, day_bounds, weather_icon
 from tools.preview import SCENARIOS, _render, build_scenario
 
@@ -133,7 +139,7 @@ def test_header_reserved_corner_readable_fonts_and_text_bounds(scenario, battery
     assert image.crop((1046, 0, 1072, 70)).getextrema() == (255, 255)
     labels = [call[1] for call in drawn_text]
     assert "Wed 11 Nov · 14:31" in labels
-    battery_labels = [value for value in labels if value.endswith("%")]
+    battery_labels = [value for (_, y), value, *_ in drawn_text if y < 70 and value.endswith("%")]
     assert battery_labels == ([f"{battery}%"] if battery is not None else [])
     header_right = image.crop((700, 0, 1072, 70))
     assert set(header_right.get_flattened_data()) == ({136, 255} if battery is not None else {255})
@@ -144,7 +150,7 @@ def test_header_reserved_corner_readable_fonts_and_text_bounds(scenario, battery
         assert image.crop((700, 20, left - 8, 70)).getextrema() == (136, 255)
     for _, value, size, bold, (left, top, right, bottom) in drawn_text:
         assert size >= 30, value
-        assert bold, value
+        assert bold or (top > 1100 and size >= 34), value
         assert 0 <= left <= right <= 1072, (value, left, right)
         assert 0 <= top <= bottom <= 1448, (value, top, bottom)
 
@@ -279,9 +285,9 @@ def test_renderer_none_wake_matches_explicit_thirty_minute_default():
 def test_key_text_uses_crisp_black_and_white_pixels(drawn_text):
     data = build_scenario(FIXTURES, NOW, "normal")
     image = Image.open(BytesIO(_render.render_dashboard(data, now=NOW)))
-    for _, value, _, _, box in drawn_text:
-        if not value.endswith("%"):
-            assert set(image.crop(box).get_flattened_data()) <= {0, 255}
+    for (_, y), value, _, _, box in drawn_text:
+        gray = 136 if y < 70 and value.endswith("%") else 68 if y == 1038 else 0
+        assert set(image.crop(box).get_flattened_data()) <= {gray, 255}, value
 
 
 @pytest.mark.parametrize(
@@ -411,19 +417,16 @@ def test_dishwasher_columns_fit_compact_rounded_card(scenario, drawn_text, monke
     assert {85, 136, 153, 204, 221} <= set(icon.get_flattened_data())
 
 
-def test_two_chart_headings_hour_labels_live_price_and_daily_means(drawn_text):
+def test_weekly_chart_shows_live_price_source_legend_and_daily_means(drawn_text):
     from custom_components.kindle_dash.data import six_day_prices
 
     data = build_scenario(FIXTURES, NOW, "normal")
     _render.render_dashboard(data, now=NOW)
     labels = [call[1] for call in drawn_text]
-    assert "Next 6 hours" in labels
-    assert "Next 6 days · c/kWh" in labels
+    assert [value for value in labels if value.startswith("Next 6")] == ["Next 6 days · c/kWh"]
     assert "now 46.6 c/kWh" in labels
-    assert [value for (x, y), value, *_ in drawn_text if y == 945] == [
-        str(h) for h in range(14, 21)
-    ]
-    assert [value for (x, y), value, *_ in drawn_text if y == 1340] == [
+    assert {"official", "forecast"} <= set(labels)
+    assert [value for (_, y), value, *_ in drawn_text if y == 907] == [
         "Wed",
         "Thu",
         "Fri",
@@ -440,34 +443,28 @@ def test_two_chart_headings_hour_labels_live_price_and_daily_means(drawn_text):
         expected.append(
             "—" if average is None else f"{average:.0f}" if average >= 10 else f"{average:.1f}"
         )
-    assert [value for (x, y), value, *_ in drawn_text if y == 1388] == expected
+    assert [value for (_, y), value, *_ in drawn_text if y == 950] == expected
     assert not any(value in {"DW", "Window", "Today", "Tomorrow"} for value in labels)
 
 
-def test_no_prices_message_in_both_charts(drawn_text):
-    from tools.preview import _models
-
+def test_no_prices_message_in_weekly_chart(drawn_text):
     data = build_scenario(FIXTURES, NOW, "normal")
-    data = replace(data, prices=_models.Prices())
-    _render.render_dashboard(data, now=NOW)
-    labels = [call[1] for call in drawn_text]
-    assert labels.count("No prices yet") == 2
-    assert "now — c/kWh" in labels
-
-
-def test_expired_prices_leave_near_term_empty_but_preserve_daily_history(drawn_text):
-    from tools.preview import _models
-
-    data = build_scenario(FIXTURES, NOW, "normal")
-    expired = _models.PriceSlot(
-        NOW.replace(hour=12, minute=0), NOW.replace(hour=13, minute=0), 0.79
-    )
-    data = replace(data, prices=_models.Prices((expired,), False))
+    data = replace(data, prices=Prices())
     _render.render_dashboard(data, now=NOW)
     labels = [call[1] for call in drawn_text]
     assert labels.count("No prices yet") == 1
     assert "now — c/kWh" in labels
-    assert next(value for (x, y), value, *_ in drawn_text if y == 1388) == "79"
+
+
+def test_past_prices_remain_in_weekly_chart_without_live_price(drawn_text):
+    data = build_scenario(FIXTURES, NOW, "normal")
+    expired = PriceSlot(NOW.replace(hour=12, minute=0), NOW.replace(hour=13, minute=0), 0.79)
+    data = replace(data, prices=Prices((expired,)))
+    _render.render_dashboard(data, now=NOW)
+    labels = [call[1] for call in drawn_text]
+    assert "No prices yet" not in labels
+    assert "now — c/kWh" in labels
+    assert next(value for (_, y), value, *_ in drawn_text if y == 950) == "79"
 
 
 @pytest.mark.parametrize(
@@ -490,72 +487,109 @@ def test_forecast_bar_has_distinct_fill_and_cap():
     assert image.getpixel((50, 10)) == 68
 
 
-@pytest.mark.parametrize("scenario", SCENARIOS)
-def test_quarter_chart_labels_fit_cells_and_bars_tile_for_every_scenario(scenario, monkeypatch):
-    data = build_scenario(FIXTURES, NOW, scenario)
-    _assert_quarter_chart_geometry(data, monkeypatch, expect_24=scenario != "all_unavailable")
-
-
-def test_quarter_chart_labels_fit_mixed_tiers_zero_negative_and_spike(monkeypatch):
-    from tools.preview import _models
-
+def test_weekly_chart_preserves_hourly_gaps_and_draws_the_now_marker(monkeypatch):
     data = build_scenario(FIXTURES, NOW, "normal")
-    start = (NOW.timestamp() // 900) * 900
-    values = (-0.03, 0.0, 0.04, 0.12, 0.20, 0.30, 0.75) * 4
-    slots = tuple(
-        PriceSlot(
-            datetime.fromtimestamp(start + index * 900, NOW.tzinfo),
-            datetime.fromtimestamp(start + (index + 1) * 900, NOW.tzinfo),
-            value,
-            index % 2 == 1,
-        )
-        for index, value in enumerate(values)
+    start = NOW.replace(hour=0, minute=0)
+    slots = (
+        PriceSlot(start, start + timedelta(hours=1), 0.19),
+        PriceSlot(start + timedelta(hours=2), start + timedelta(hours=3), 0.12, True),
     )
-    data = replace(data, prices=_models.Prices(slots, True))
-    _assert_quarter_chart_geometry(data, monkeypatch, expect_24=True)
+    data = replace(data, prices=Prices(slots))
+    bars = []
+    original = _render._bar
 
+    def capture_bar(draw, rect, slot):
+        bars.append((rect, slot.forecast))
+        original(draw, rect, slot)
 
-def _assert_quarter_chart_geometry(data, monkeypatch, *, expect_24):
-    verticals = []
-    quarter_bars = []
-    original_vertical = _render._vertical_text
-    original_bar = _render._bar
-
-    def capture_vertical(draw, center, bottom, value, size=32):
-        font = _render._font(size)
-        bounds = font.getbbox(value, anchor="lt")
-        verticals.append((center, bottom, value, size, bounds))
-        original_vertical(draw, center, bottom, value, size)
-
-    def capture_bar(draw, rect, slot, *, width=1):
-        if len(quarter_bars) < 24:
-            quarter_bars.append(rect)
-        original_bar(draw, rect, slot, width=width)
-
-    monkeypatch.setattr(_render, "_vertical_text", capture_vertical)
     monkeypatch.setattr(_render, "_bar", capture_bar)
-    _render.render_dashboard(data, now=NOW)
+    image = Image.new("L", (1072, 1448), 255)
+    _render._six_days(ImageDraw.Draw(image), data, NOW)
+    assert len(bars) == 2
+    (first, first_forecast), (second, second_forecast) = bars
+    assert not first_forecast and second_forecast
+    assert second[0] - first[2] >= 7
+    assert image.getpixel((first[2] + 3, 840)) == 255
+    marker = round(88 + (1044 - 88) * (NOW.timestamp() - start.timestamp()) / (6 * 86400))
+    assert image.getpixel((marker, 675)) == 0
+    assert image.getpixel((marker, 800)) == 0
 
-    expected_count = 24 if expect_24 else 0
-    assert len(verticals) == expected_count
-    assert len(quarter_bars) >= expected_count
-    if not expect_24:
-        return
-    assert len(quarter_bars) == 24
-    for (_, _, right, _), next_rect in pairwise(quarter_bars):
-        assert right + 1 == next_rect[0]
-    chart_left, chart_right = 28, 1044
-    for index, ((x0, y0, x1, _), (center, bottom, value, size, bounds)) in enumerate(
-        zip(quarter_bars, verticals, strict=True)
-    ):
-        assert size >= 32
-        label_left = round(center - (bounds[3] - bounds[1]) / 2)
-        label_right = label_left + bounds[3] - bounds[1]
-        label_top = round(bottom - (bounds[2] - bounds[0]))
-        assert x0 <= label_left < label_right <= x1 + 1, value
-        assert chart_left <= label_left and label_right <= chart_right
-        assert 622 <= label_top < bottom < y0, (value, label_top, bottom, y0)
-        assert x0 == chart_left + round(index * (chart_right - chart_left) / 24)
+
+@pytest.mark.parametrize(
+    ("expires", "metadata"),
+    [
+        (None, "Wattcast · 11 Nov, 09:00"),
+        (NOW + timedelta(seconds=1), "Wattcast · 11 Nov, 09:00"),
+        (NOW, "Wattcast · 11 Nov, 09:00 · Expired"),
+    ],
+)
+def test_outlook_renders_title_reason_source_and_local_issuance(expires, metadata, drawn_text):
+    data = build_scenario(FIXTURES, NOW, "normal")
+    outlook = Outlook(
+        title="Wind returns after a calm start",
+        reason="Demand is steady. Wind picks up late in the week.",
+        issued=datetime(2026, 11, 11, 7, tzinfo=UTC),
+        expires=expires,
+    )
+    _render.render_dashboard(replace(data, outlook=outlook), now=NOW)
+    labels = [call[1] for call in drawn_text]
+    assert "Why this week?" in labels
+    assert metadata in labels
+    assert outlook.title in labels
+    assert outlook.reason in labels
+
+
+def test_outlook_without_title_shows_unavailable(drawn_text):
+    data = build_scenario(FIXTURES, NOW, "normal")
+    outlook = Outlook(reason="An old reason without a title", issued=NOW, expires=NOW)
+    _render.render_dashboard(replace(data, outlook=outlook), now=NOW)
+    labels = [call[1] for call in drawn_text]
+    assert "Why this week?" in labels
+    assert "Outlook unavailable" in labels
+    assert outlook.reason not in labels
+    assert not any(label.startswith("Wattcast") for label in labels)
+
+
+def test_outlook_wraps_headline_and_keeps_only_fitting_complete_sentences(drawn_text):
+    data = build_scenario(FIXTURES, NOW, "normal")
+    first = "Wattcast expects “light winds.”"
+    second = "Demand stays high."
+    incomplete = "Falling temperatures may add to local demand and push prices higher " * 12 + "."
+    outlook = Outlook(
+        title="Calm weather and firm demand lift prices as the week begins",
+        reason=f"{first} {second} {incomplete}",
+        issued=NOW,
+    )
+    _render.render_dashboard(replace(data, outlook=outlook), now=NOW)
+    content = [call for call in drawn_text if call[0][1] >= 1102]
+    headlines = [call for call in content if call[3]]
+    reason = [call for call in content if not call[3]]
+    assert len(headlines) == 2
+    assert " ".join(call[1] for call in headlines) == outlook.title
+    assert " ".join(call[1] for call in reason) == f"{first} {second}"
+    for previous, following in pairwise(content):
+        assert previous[4][3] < following[4][1]
+    assert all(25 <= left < right <= 1044 for *_, (left, _, right, _) in content)
+
+
+def test_outlook_ellipsizes_a_first_sentence_and_an_unbroken_long_headline(drawn_text):
+    data = build_scenario(FIXTURES, NOW, "normal")
+    outlook = Outlook(
+        title="W" * 150,
+        reason="Demand is rising across the region as colder air comes in " * 12 + ".",
+        issued=NOW,
+    )
+    _render.render_dashboard(replace(data, outlook=outlook), now=NOW)
+    content = [call for call in drawn_text if call[0][1] >= 1102]
+    headlines = [call for call in content if call[3]]
+    reason = [call for call in content if not call[3]]
+    assert len(headlines) == 2 and headlines[-1][1].endswith("…")
+    assert len(reason) >= 3 and reason[-1][1].endswith("…")
+    for previous, following in pairwise(content):
+        assert previous[4][3] < following[4][1]
+    assert all(
+        25 <= left < right <= 1044 and bottom < 1430 for *_, (left, _, right, bottom) in content
+    )
 
 
 def test_running_uses_remaining_time_instead_of_future_schedule_end():

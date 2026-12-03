@@ -1,5 +1,6 @@
 """Convert serialized Home Assistant values to an immutable, HA-free contract."""
 
+import re
 from dataclasses import replace
 from datetime import datetime, timedelta
 from math import isfinite
@@ -12,12 +13,17 @@ from .models import (
     DishwasherPeriod,
     Forecast,
     Meta,
+    Outlook,
     Prices,
     PriceSlot,
     Weather,
 )
 
 _UNAVAILABLE = {"unknown", "unavailable", "none", ""}
+_OUTLOOK_REASON = re.compile(
+    r"^[ \t]*\*\*Why:\*\*[ \t]*(.*?)(?=^[ \t]*(?:\r?$|\*\*[^*\r\n]+:\*\*|#{1,6}[ \t])|\Z)",
+    re.IGNORECASE | re.MULTILINE | re.DOTALL,
+)
 
 
 def number(value: Any) -> float | None:
@@ -50,6 +56,20 @@ def _mapping(value: Any) -> dict:
 
 def _rows(value: Any) -> list:
     return value if isinstance(value, list) else []
+
+
+def _outlook(attributes: dict) -> Outlook:
+    title = attributes.get("title")
+    if not isinstance(title, str) or not title.strip():
+        return Outlook()
+    markdown = attributes.get("markdown")
+    why = _OUTLOOK_REASON.search(markdown) if isinstance(markdown, str) else None
+    return Outlook(
+        title=" ".join(title.split()),
+        reason=" ".join(why[1].split()) if why else "",
+        issued=timestamp(attributes.get("generatedAt")),
+        expires=timestamp(attributes.get("validUntil")),
+    )
 
 
 def _forecasts(response: dict | None, entity: str) -> tuple[Forecast, ...]:
@@ -274,4 +294,6 @@ def parse_dashboard(
         window_start=window("window_start", "earliest"),
         window_end=window("window_end", "deadline"),
     )
-    return DashboardData(weather, prices, dishwasher, meta or Meta())
+    return DashboardData(
+        weather, prices, dishwasher, meta or Meta(), outlook=_outlook(attrs("outlook_entity"))
+    )

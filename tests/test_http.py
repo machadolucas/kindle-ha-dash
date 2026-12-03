@@ -14,13 +14,18 @@ BASE = "/api/kindle_dash/test-only-token"
 async def test_image_contract_preview_and_full_refresh(hass, configured):
     entry, client = configured
     runtime = entry.runtime_data
-    response = await client.get(f"{BASE}/image.png?battery=83&charging=0&preview=1")
+    form = await hass.config_entries.options.async_init(entry.entry_id)
+    preview_path = form["description_placeholders"]["preview_path"]
+    snapshot = runtime.snapshot()
+    deadline = runtime.cancel_deadline
+    response = await client.get(f"{preview_path}&battery=83&charging=0")
     assert response.status == 200
     assert response.content_type == "image/png"
     assert response.headers["Cache-Control"] == "no-store"
     assert int(response.headers["X-Sleep-Seconds"]) >= 120
     assert response.headers["X-Full-Refresh"] == "0"
-    assert runtime.last_seen is None
+    assert runtime.snapshot() == snapshot
+    assert runtime.cancel_deadline is deadline
     assert runtime.requests == 0
     image = Image.open(BytesIO(await response.read()))
     assert image.mode == "L" and image.size == (1072, 1448)
@@ -30,6 +35,12 @@ async def test_image_contract_preview_and_full_refresh(hass, configured):
         response = await client.get(f"{BASE}/image.png?battery=82&charging=1&client=pytest")
         assert response.status == 200
         cadence.append(response.headers["X-Full-Refresh"])
+        # Home Assistant previews can be opened between any two real check-ins.
+        snapshot = runtime.snapshot()
+        counter = runtime.requests
+        preview = await client.get(preview_path)
+        assert preview.status == 200 and preview.headers["X-Full-Refresh"] == "0"
+        assert runtime.requests == counter and runtime.snapshot() == snapshot
     assert cadence == ["1", "0", "0", "1", "0", "0", "0", "1"]
     assert runtime.battery == 82 and runtime.charging is True
     status = await client.get(f"{BASE}/status.json")

@@ -14,7 +14,7 @@ from custom_components.kindle_dash.data import (
     parse_dashboard,
     six_day_prices,
 )
-from custom_components.kindle_dash.models import Meta, PriceSlot
+from custom_components.kindle_dash.models import Meta, Outlook, PriceSlot
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -100,6 +100,45 @@ def test_options_remap_entities_and_meta_survives() -> None:
     )
     assert data.weather.temperature == -4.5
     assert data.meta is meta
+
+
+def test_outlook_uses_why_paragraph_and_timestamps_from_configured_sensor() -> None:
+    states = load("states.json")
+    custom = "sensor.custom_outlook"
+    states[custom] = states.pop("sensor.wattcast_fi_outlook")
+    states[custom]["attributes"]["markdown"] = (
+        "**Practical:** This is advice.\r\n\r\n"
+        "**Why:** The wind rises\r\nand demand eases.\r\n"
+        "**Main risk:** Uncertain imports.\r\n"
+    )
+    outlook = parse_dashboard(states, options={"outlook_entity": custom}).outlook
+    assert outlook == Outlook(
+        title="Windier weather eases prices later this week",
+        reason="The wind rises and demand eases.",
+        issued=datetime.fromisoformat("2026-11-11T09:00:00Z"),
+        expires=datetime.fromisoformat("2026-11-13T09:00:00Z"),
+    )
+    assert parse_dashboard(states).outlook == Outlook()
+
+
+@pytest.mark.parametrize("markdown", [None, {}, "**Drivers:** A different layout."])
+def test_outlook_unknown_markdown_and_invalid_dates_keep_title(markdown: object) -> None:
+    states = load("states.json")
+    attrs = states["sensor.wattcast_fi_outlook"]["attributes"]
+    attrs.update(markdown=markdown, generatedAt="bad", validUntil="2026-11-13T09:00:00")
+    assert parse_dashboard(states).outlook == Outlook(title=attrs["title"])
+
+
+def test_outlook_blank_unavailable_and_disabled_are_absent() -> None:
+    states = load("states.json")
+    assert parse_dashboard(states, options={"outlook_entity": ""}).outlook == Outlook()
+    entity = states["sensor.wattcast_fi_outlook"]
+    for state in ("unknown", "unavailable"):
+        entity["state"] = state
+        assert parse_dashboard(states).outlook == Outlook()
+    entity["state"] = "2026-11-11T09:00:00+00:00"
+    entity["attributes"]["title"] = " "
+    assert parse_dashboard(states).outlook == Outlook()
 
 
 def test_tomorrow_array_sets_availability_without_binary_sensor() -> None:

@@ -21,6 +21,7 @@ async def test_ui_setup_and_single_instance(hass):
         assert result["type"] is FlowResultType.CREATE_ENTRY
         assert len(result["data"]["token"]) >= 43
         assert result["options"]["weather_entity"] == "weather.forecast_home"
+        assert result["options"]["outlook_entity"] == "sensor.wattcast_fi_outlook"
         await hass.async_block_till_done()
         second = await hass.config_entries.flow.async_init(
             DOMAIN,
@@ -47,16 +48,19 @@ async def test_options_show_readonly_token_rotate_and_reload(hass, configured):
     result = await hass.config_entries.options.async_init(entry.entry_id)
     assert result["type"] is FlowResultType.FORM
     assert result["description_placeholders"]["token"] == entry.data["token"]
-    assert result["description_placeholders"]["image_path"].endswith("/image.png")
+    image_path = result["description_placeholders"]["image_path"]
+    assert image_path.endswith("/image.png")
+    assert result["description_placeholders"]["preview_path"] == f"{image_path}?preview=1"
     old_token = entry.data["token"]
     with patch.object(hass.config_entries, "async_reload", new_callable=AsyncMock) as reload:
         result = await hass.config_entries.options.async_configure(
             result["flow_id"],
-            {**DEFAULT_OPTIONS, "regenerate_token": True},
+            {**DEFAULT_OPTIONS, "outlook_entity": "sensor.other_outlook", "regenerate_token": True},
         )
         await hass.async_block_till_done()
         assert result["type"] is FlowResultType.CREATE_ENTRY
         assert entry.data["token"] != old_token
+        assert entry.options["outlook_entity"] == "sensor.other_outlook"
         reload.assert_awaited_once_with(entry.entry_id)
         assert not entry.update_listeners
 

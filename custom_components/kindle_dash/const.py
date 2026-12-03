@@ -9,6 +9,7 @@ DEFAULT_ENTITIES = {
     "prices_entity": "sensor.nordpool_fi_day_ahead",
     "tomorrow_available_entity": "binary_sensor.nordpool_tomorrow_prices_availability",
     "price_forecast_entity": "sensor.lvv_price_forecast",
+    "outlook_entity": "sensor.wattcast_fi_outlook",
     "dishwasher_entity": "sensor.dishwasher_schedule",
     "dishwasher_running_entity": "binary_sensor.dishwasher_running_2",
 }

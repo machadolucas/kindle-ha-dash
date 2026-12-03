@@ -1,29 +1,22 @@
-"""Test HA 2026.11 while the published custom-component plugin catches up.
+"""Test HA 2026.11 and 2026.12 while the published custom-component plugin catches up.
 
 0.13.375 targets 2026.10.4. Load HA before the plugin's respx import so
-httpx2 aliases are installed, and provide its removed, unused logger test helper.
+httpx2 aliases are installed, and expose the logger test helper at its previous import location.
 The integration itself receives no compatibility patches or mocked HA APIs.
 """
 
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
 import homeassistant  # noqa: F401 -- installs HA's httpx2 aliases before respx
 import pytest
 from homeassistant.components import logger
+from homeassistant.components.logger.helpers import _clear_logger_overwrites
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from custom_components.kindle_dash.const import DEFAULT_OPTIONS, DOMAIN
 
-
-def _unused_old_logger_helper(*args: object) -> None:
-    raise AssertionError("Old plugin logger helper is unsupported on HA 2026.11")
-
-
-# This import-only adapter is never exercised by these integration tests.
+# The October plugin imports this from the package root.
 if not hasattr(logger, "_clear_logger_overwrites"):
-    logger._clear_logger_overwrites = _unused_old_logger_helper
+    logger._clear_logger_overwrites = _clear_logger_overwrites
 
 pytest_plugins = ["pytest_homeassistant_custom_component.plugins"]
 
@@ -38,8 +31,6 @@ def custom_integration(enable_custom_integrations):
 async def configured(hass, hass_client_no_auth, freezer):
     """An isolated HA core and loopback client; never a real HA/device connection."""
     from pytest_homeassistant_custom_component.common import MockConfigEntry
-
-    from custom_components.kindle_dash.const import DEFAULT_OPTIONS, DOMAIN
 
     freezer.move_to("2026-11-11T12:31:00+00:00")
     await hass.config.async_set_time_zone("Europe/Helsinki")
