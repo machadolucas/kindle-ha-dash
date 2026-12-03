@@ -377,7 +377,7 @@ def _six_days(draw: ImageDraw.ImageDraw, data: DashboardData, now: datetime) -> 
 _OUTLOOK_LEFT = 28
 _OUTLOOK_RIGHT = 1044
 _OUTLOOK_WIDTH = _OUTLOOK_RIGHT - _OUTLOOK_LEFT
-_OUTLOOK_TEXT_TOP = 1087
+_OUTLOOK_TEXT_TOP = 1030
 _OUTLOOK_TEXT_BOTTOM = 1422
 _OUTLOOK_FONT_SIZES = ((44, 34), (42, 32), (40, 30), (38, 28), (36, 26))
 
@@ -456,21 +456,15 @@ def _outlook_copy(title: str, reason: str) -> list[tuple[int, str, int]]:
 
 def _outlook(draw: ImageDraw.ImageDraw, data: DashboardData, now: datetime) -> None:
     draw.line((_OUTLOOK_LEFT, 1005, _OUTLOOK_RIGHT, 1005), fill=68, width=3)
-    _text(draw, (_OUTLOOK_LEFT, 1030), "Why this week?", 40, bold=False)
     outlook = data.outlook
     if not outlook.title.strip():
         _text(draw, (_OUTLOOK_LEFT, _OUTLOOK_TEXT_TOP), "Outlook unavailable", 40, bold=False)
         return
 
-    metadata = "Wattcast"
-    if outlook.issued is not None:
-        issued = outlook.issued.astimezone(now.tzinfo)
-        metadata += f" · {issued.day} {issued:%b, %H:%M}"
+    title = outlook.title
     if outlook.expires is not None and outlook.expires.timestamp() <= now.timestamp():
-        metadata += " · Expired"
-    _text(draw, (_OUTLOOK_RIGHT, 1038), metadata, 30, bold=False, anchor="rt", fill=68)
-
-    for top, line, size in _outlook_copy(outlook.title, outlook.reason):
+        title = f"Expired · {title}"
+    for top, line, size in _outlook_copy(title, outlook.reason):
         _text(draw, (_OUTLOOK_LEFT, top), line, size, bold=False)
 
 

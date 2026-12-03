@@ -21,7 +21,7 @@ Open `out/preview.png` to see your edits. Use `--all` to generate the full set o
 
 - Home Assistant 2026.11 or newer.
 - A jailbroken Kindle with KUAL (and SSH for installing/debugging).
-- Entities for weather, 15-minute electricity prices (`data_today` / `data_tomorrow` lists of `{start, end, buy}`) and a [load-scheduler](https://github.com/machadolucas/ha-load-scheduler) schedule sensor for the dishwasher. For the optional **Why this week?** section, select a Wattcast outlook sensor with an English headline and explanation. The default is `sensor.wattcast_fi_outlook`. All entity IDs are configurable.
+- Entities for weather, 15-minute electricity prices (`data_today` / `data_tomorrow` lists of `{start, end, buy}`) and a [load-scheduler](https://github.com/machadolucas/ha-load-scheduler) schedule sensor for the dishwasher. For the optional market explanation below the chart, select a Wattcast outlook sensor with an English headline and explanation. The default is `sensor.wattcast_fi_outlook`. All entity IDs are configurable.
 
 ## Install the integration (HACS)
 

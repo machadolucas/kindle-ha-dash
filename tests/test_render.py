@@ -149,7 +149,7 @@ def test_header_reserved_corner_readable_fonts_and_text_bounds(scenario, battery
         assert right <= 1044
         assert image.crop((700, 20, left - 8, 70)).getextrema() == (136, 255)
     for _, value, size, bold, (left, top, right, bottom) in drawn_text:
-        assert size >= (26 if top >= 1087 else 30), value
+        assert size >= (26 if top >= 1030 else 30), value
         assert bold == (top < 1030), value
         assert 0 <= left <= right <= 1072, (value, left, right)
         assert 0 <= top <= bottom <= 1448, (value, top, bottom)
@@ -286,7 +286,7 @@ def test_key_text_uses_crisp_black_and_white_pixels(drawn_text):
     data = build_scenario(FIXTURES, NOW, "normal")
     image = Image.open(BytesIO(_render.render_dashboard(data, now=NOW)))
     for (_, y), value, _, _, box in drawn_text:
-        gray = 136 if y < 70 and value.endswith("%") else 68 if y == 1038 else 0
+        gray = 136 if y < 70 and value.endswith("%") else 0
         assert set(image.crop(box).get_flattened_data()) <= {gray, 255}, value
 
 
@@ -516,14 +516,10 @@ def test_weekly_chart_preserves_hourly_gaps_and_draws_the_now_marker(monkeypatch
 
 
 @pytest.mark.parametrize(
-    ("expires", "metadata"),
-    [
-        (None, "Wattcast · 11 Nov, 09:00"),
-        (NOW + timedelta(seconds=1), "Wattcast · 11 Nov, 09:00"),
-        (NOW, "Wattcast · 11 Nov, 09:00 · Expired"),
-    ],
+    ("expires", "prefix"),
+    [(None, ""), (NOW + timedelta(seconds=1), ""), (NOW, "Expired · ")],
 )
-def test_outlook_renders_title_reason_source_and_local_issuance(expires, metadata, drawn_text):
+def test_outlook_starts_with_headline_directly_below_chart(expires, prefix, drawn_text):
     data = build_scenario(FIXTURES, NOW, "normal")
     outlook = Outlook(
         title="Wind returns after a calm start",
@@ -532,11 +528,9 @@ def test_outlook_renders_title_reason_source_and_local_issuance(expires, metadat
         expires=expires,
     )
     _render.render_dashboard(replace(data, outlook=outlook), now=NOW)
-    labels = [call[1] for call in drawn_text]
-    assert "Why this week?" in labels
-    assert metadata in labels
-    assert outlook.title in labels
-    assert outlook.reason in labels
+    content = [call for call in drawn_text if call[0][1] > 1005]
+    assert content[0][0][1] == 1030
+    assert " ".join(call[1] for call in content) == f"{prefix}{outlook.title} {outlook.reason}"
 
 
 def test_outlook_without_title_shows_unavailable(drawn_text):
@@ -544,14 +538,14 @@ def test_outlook_without_title_shows_unavailable(drawn_text):
     outlook = Outlook(reason="An old reason without a title", issued=NOW, expires=NOW)
     _render.render_dashboard(replace(data, outlook=outlook), now=NOW)
     labels = [call[1] for call in drawn_text]
-    assert "Why this week?" in labels
+    assert "Why this week?" not in labels
     assert "Outlook unavailable" in labels
     assert outlook.reason not in labels
     assert not any(label.startswith("Wattcast") for label in labels)
 
 
 def _outlook_labels(drawn_text):
-    content = [call for call in drawn_text if call[0][1] >= 1087]
+    content = [call for call in drawn_text if call[0][1] >= 1030]
     assert all(not bold for _, _, _, bold, _ in content)
     assert all(
         25 <= left < right <= 1044 and bottom <= 1422 for *_, (left, _, right, bottom) in content
