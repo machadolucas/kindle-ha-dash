@@ -588,6 +588,13 @@ def test_outlook_fits_a_long_finnish_market_explanation(drawn_text):
     assert " ".join(_outlook_labels(drawn_text)) == f"{outlook.title} {outlook.reason}"
 
 
+def test_outlook_draws_negative_temperatures_with_a_supported_glyph(drawn_text):
+    data = build_scenario(FIXTURES, NOW, "normal")
+    outlook = Outlook(title="Frost at \u22125 °C", reason="Temperatures fall to \u22125 °C.")
+    _render.render_dashboard(replace(data, outlook=outlook), now=NOW)
+    assert " ".join(_outlook_labels(drawn_text)) == "Frost at -5 °C Temperatures fall to -5 °C."
+
+
 def test_extreme_reason_keeps_whole_sentences_with_notice(drawn_text):
     data = build_scenario(FIXTURES, NOW, "normal")
     first = "Wattcast expects “light winds.”"

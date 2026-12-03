@@ -1283,7 +1283,7 @@ wheels = [
 
 [[package]]
 name = "kindle-ha-dash"
-version = "0.5.1"
+version = "0.5.2"
 source = { virtual = "." }
 
 [package.dev-dependencies]

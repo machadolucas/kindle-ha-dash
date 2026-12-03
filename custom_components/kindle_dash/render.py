@@ -423,6 +423,9 @@ def _outlook_block(
 
 
 def _outlook_copy(title: str, reason: str) -> list[tuple[int, str, int]]:
+    # The bundled Noto Sans lacks U+2212. Use its visible minus before measuring.
+    title = title.replace("\u2212", "-")
+    reason = reason.replace("\u2212", "-")
     for headline_size, body_size in _OUTLOOK_FONT_SIZES:
         headline = _outlook_block(title, headline_size, _OUTLOOK_TEXT_TOP, _OUTLOOK_TEXT_BOTTOM)
         if headline is None:
