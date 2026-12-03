@@ -2,7 +2,7 @@
 
 A Home Assistant 2026.11+ custom integration for a Kindle Paperwhite 3. It renders
 1072×1448 grayscale PNGs containing weather, a prominent dishwasher recommendation,
-a six-day hourly household-price graph, and the Wattcast headline and main reason. It does not control the dishwasher.
+a six-day quarter-hour household-price graph, and the Wattcast headline and main reason. It does not control the dishwasher.
 
 ## Installation and setup
 
@@ -15,7 +15,7 @@ Nord Pool, LVV, weather and dishwasher entities in this repository. The source
 schemas are specific to these entities; another price integration may need an
 adapter. Temperatures are displayed in the source installation's Celsius units.
 Prices are expected in EUR/kWh and displayed in c/kWh. Forecast values extend
-the last official interval and never replace official prices.
+the official series and fill its gaps. Forecast rows can supply `p10` and `p90` in EUR/kWh to show the range around the predicted price. Official intervals take precedence and carry no uncertainty band.
 
 Open Configure to see the generated token and the full image/status paths. Add
 your Home Assistant base URL before the path, then configure the Kindle client

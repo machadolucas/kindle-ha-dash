@@ -4,7 +4,7 @@ from collections.abc import Iterator
 from datetime import datetime, time, timedelta
 from functools import lru_cache
 from io import BytesIO
-from math import ceil, cos, floor, pi, sin
+from math import ceil, cos, floor, isfinite, pi, sin
 from pathlib import Path
 from re import split
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -70,9 +70,15 @@ def day_bounds(now: datetime, offset: int = 0) -> tuple[datetime, datetime]:
 
 
 def chart_limits(slots: tuple[PriceSlot, ...]) -> tuple[int, int]:
-    """Only displayed prices set the scale; uncertainty is not plotted."""
-    values = [slot.buy * 100 for slot in slots]
-    return floor(min([0, *values]) / 10) * 10, ceil(max([20, *values]) / 10) * 10
+    """Include official prices, forecast centers and any displayed forecast ranges."""
+    low, high = 0.0, 20.0
+    for slot in slots:
+        price = slot.buy * 100
+        low, high = min(low, price), max(high, price)
+        band = _forecast_range(slot)
+        if band is not None:
+            low, high = min(low, band[0]), max(high, band[1])
+    return floor(low / 10) * 10, ceil(high / 10) * 10
 
 
 def weather_icon(
@@ -283,29 +289,57 @@ def _dishwasher(
         top += height + 10
 
 
-def _tier(value: float) -> int:
-    if value < 0:
-        return 255
-    return 221 if value < 8 else 153 if value < 16 else 68 if value < 25 else 0
-
-
 def _price_label(value: float) -> str:
     return f"{value:.0f}" if value >= 10 else f"{value:.1f}"
 
 
-def _bar(
-    draw: ImageDraw.ImageDraw,
-    rect: tuple[float, float, float, float],
-    slot: PriceSlot,
-    *,
-    width: int = 1,
-) -> None:
-    if slot.forecast:
-        draw.rectangle(rect, fill=204)
-        cap = rect[3] if slot.buy < 0 else rect[1]
-        draw.line((rect[0], cap, rect[2], cap), fill=68, width=2)
-    else:
-        draw.rectangle(rect, fill=_tier(slot.buy * 100), outline=68, width=width)
+def _official_fill(cents: float) -> int:
+    if cents < 0:
+        return 204
+    if cents < 8:
+        return 170
+    if cents < 16:
+        return 119
+    if cents < 25:
+        return 68
+    return 0
+
+
+def _forecast_range(slot: PriceSlot) -> tuple[float, float] | None:
+    if not slot.forecast or slot.p10 is None or slot.p90 is None:
+        return None
+    low, high = slot.p10 * 100, slot.p90 * 100
+    if isfinite(low) and isfinite(high) and low < high:
+        return low, high
+    return None
+
+
+def _daily_price_label(slots: tuple[PriceSlot, ...], start: datetime, end: datetime) -> str:
+    start_ts, end_ts = start.timestamp(), end.timestamp()
+    total, seconds = 0.0, 0.0
+    for slot in slots:
+        duration = min(end_ts, slot.end.timestamp()) - max(start_ts, slot.start.timestamp())
+        if duration > 0:
+            total += duration * slot.buy
+            seconds += duration
+    return _price_label(total / seconds * 100) if seconds else "—"
+
+
+def _price_legend(draw: ImageDraw.ImageDraw, right: int) -> None:
+    entries = (("official", 0), ("forecast", 238), ("P10\u2013P90", 204))
+    for label, gray in reversed(entries):
+        x = right - ceil(_font(30).getlength(label))
+        if label == "official":
+            for index, cents in enumerate((-1, 0, 8, 16, 25)):
+                x0 = x - 30 + round(index * 22 / 5)
+                x1 = x - 31 + round((index + 1) * 22 / 5)
+                draw.rectangle((x0, 628, x1, 648), fill=_official_fill(cents))
+        else:
+            draw.rectangle((x - 30, 628, x - 9, 648), fill=gray)
+            if label == "forecast":
+                draw.line((x - 30, 628, x - 9, 628), fill=68, width=2)
+        _text(draw, (right, 623), label, 30, anchor="rt")
+        right = x - 58
 
 
 def _six_days(draw: ImageDraw.ImageDraw, data: DashboardData, now: datetime) -> None:
@@ -313,7 +347,7 @@ def _six_days(draw: ImageDraw.ImageDraw, data: DashboardData, now: datetime) -> 
     current = next(
         (
             slot
-            for slot in data.prices.slots
+            for slot in slots
             if slot.start.timestamp() <= now.timestamp() < slot.end.timestamp()
         ),
         None,
@@ -321,11 +355,7 @@ def _six_days(draw: ImageDraw.ImageDraw, data: DashboardData, now: datetime) -> 
     _text(draw, (28, 569), "Next 6 days · c/kWh", 40)
     caption = f"now {_fmt(current.buy * 100 if current else None)} c/kWh"
     _text(draw, (1044, 569), caption, 40, anchor="rt")
-    draw.rectangle((729, 628, 750, 649), fill=0)
-    _text(draw, (760, 623), "official", 30)
-    draw.rectangle((892, 628, 913, 649), fill=204)
-    draw.line((892, 628, 913, 628), fill=68, width=2)
-    _text(draw, (923, 623), "forecast", 30)
+    _price_legend(draw, 1044)
     start, _ = day_bounds(now)
     _, end = day_bounds(now, 5)
     start_ts, end_ts = start.timestamp(), end.timestamp()
@@ -336,40 +366,63 @@ def _six_days(draw: ImageDraw.ImageDraw, data: DashboardData, now: datetime) -> 
     def xp(instant: datetime) -> float:
         return left + (instant.timestamp() - start_ts) / (end_ts - start_ts) * (right - left)
 
-    def yp(value: float) -> float:
-        return bottom - (value - low) / (high - low) * (bottom - top)
+    def yp(value: float) -> int:
+        return round(bottom - (value - low) / (high - low) * (bottom - top))
 
     step = 10 * ceil((high - low) / 60)
     for tick in range(ceil(low / step) * step, high + 1, step):
         yy = yp(tick)
-        draw.line((left, yy, right, yy), fill=221, width=2)
+        draw.line((left, yy, right, yy), fill=221)
         _text(draw, (left - 12, yy), str(tick), 30, anchor="rm")
     zero = yp(0)
-    for slot in slots:
-        x0, x1 = round(xp(slot.start)), round(xp(slot.end)) - 1
-        y0, y1 = sorted((yp(slot.buy * 100), zero))
-        _bar(draw, (x0, y0, x1, max(y0 + 1, y1)), slot)
-    draw.line((left, zero, right, zero), fill=68, width=2)
+    draw.line((left, zero, right, zero), fill=136)
     for offset in range(7):
         day_start, day_end = day_bounds(now, offset)
-        xx = xp(day_start)
-        draw.line((xx, top, xx, bottom + 9), fill=136, width=2)
+        day_x = round(xp(day_start))
+        draw.line((day_x, top, day_x, bottom + 9), fill=170)
         if offset == 6:
             continue
-        center = (xx + xp(day_end)) / 2
+        center = (xp(day_start) + xp(day_end)) / 2
         _text(draw, (center, 907), day_start.strftime("%a"), 36, anchor="mt")
-        values = [
-            slot.buy * 100
-            for slot in slots
-            if day_start.timestamp() <= slot.start.timestamp() < day_end.timestamp()
-        ]
-        label = _price_label(sum(values) / len(values)) if values else "—"
-        _text(draw, (center, 950), label, 34, anchor="mt")
-    # A white halo makes the full-height black line visible over every price tier.
-    xx = xp(now)
-    draw.line((xx, top, xx, bottom), fill=255, width=8)
-    draw.line((xx, top, xx, bottom), fill=0, width=3)
-    draw.polygon(((xx - 12, top - 21), (xx + 12, top - 21), (xx, top - 2)), fill=0)
+        _text(draw, (center, 950), _daily_price_label(slots, day_start, day_end), 34, anchor="mt")
+    now_x = round(xp(now))
+    for y in range(top, bottom, 8):
+        draw.line((now_x, y, now_x, y + 3), fill=68)
+    draw.polygon(((now_x - 12, top - 21), (now_x + 12, top - 21), (now_x, top - 2)), fill=0)
+
+    intervals = []
+    for slot in slots:
+        start_x, end_x = xp(slot.start), xp(slot.end)
+        x0, x1 = round(start_x), round(end_x) - 1
+        if x1 < x0:
+            # A clipped source interval can be narrower than a native pixel.
+            x0 = x1 = floor((start_x + end_x) / 2)
+        price_y = yp(slot.buy * 100)
+        intervals.append((slot, x0, x1, price_y))
+        if slot.forecast:
+            y0, y1 = sorted((price_y, zero))
+            draw.rectangle((x0, y0, x1, y1), fill=238)
+
+    for slot, x0, x1, price_y in intervals:
+        band = _forecast_range(slot)
+        if band is not None:
+            band_top, band_bottom = yp(band[1]), yp(band[0])
+            draw.rectangle((x0, band_top, x1, band_bottom), fill=204)
+            y0, y1 = sorted((price_y, zero))
+            overlap_top, overlap_bottom = max(y0, band_top), min(y1, band_bottom)
+            if overlap_top <= overlap_bottom:
+                draw.rectangle((x0, overlap_top, x1, overlap_bottom), fill=170)
+
+    # Put the price marks above the ribbon, including where partial intervals
+    # share a native pixel.
+    for slot, x0, x1, price_y in intervals:
+        if slot.forecast:
+            cap = price_y - 1 if price_y > zero else price_y
+            cap = max(top, min(cap, bottom - 1))
+            draw.rectangle((x0, cap, x1, cap + 1), fill=68)
+        else:
+            y0, y1 = sorted((price_y, zero))
+            draw.rectangle((x0, y0, x1, y1), fill=_official_fill(slot.buy * 100))
     if not slots:
         _message(draw, ((left + right) / 2, (top + bottom) / 2), "No prices yet")
 

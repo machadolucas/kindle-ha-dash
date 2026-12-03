@@ -2,10 +2,12 @@
 
 Turn an old, jailbroken Kindle into a low-power e-ink dashboard for Home Assistant.
 
-- **`custom_components/kindle_dash`** — a Home Assistant integration that draws a 1072×1448 grayscale PNG (weather, dishwasher timing, a six-day household electricity chart and Wattcast’s Finnish market outlook) and serves it to the Kindle. It also tells the Kindle how long to sleep, and exposes the Kindle's battery and a "stopped checking in" problem sensor.
+- **`custom_components/kindle_dash`** — a Home Assistant integration that draws a 1072×1448 grayscale PNG (weather, dishwasher timing, a six-day chart of 15-minute household electricity prices and Wattcast’s Finnish market outlook) and serves it to the Kindle. It also tells the Kindle how long to sleep, and exposes the Kindle's battery and a "stopped checking in" problem sensor.
 - **`kindle/`** — a KUAL extension for the Kindle (tested target: Paperwhite 3 / 7th gen). It wakes on an RTC alarm, turns wifi on only to fetch the image, displays it and suspends again.
 
 ![Preview](docs/preview.png)
+
+The price chart keeps each published quarter-hour, including short peaks and negative prices. Official bars use solid grayscale fills that darken as prices rise. A shaded band shows the 10th to 90th percentile for forecast intervals that include both estimates.
 
 ## Preview the screen
 

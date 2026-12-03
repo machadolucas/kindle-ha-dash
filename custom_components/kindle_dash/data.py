@@ -191,9 +191,32 @@ def next_hours_prices(slots: tuple[PriceSlot, ...], now: datetime) -> tuple[Pric
 
 
 def six_day_prices(slots: tuple[PriceSlot, ...], now: datetime) -> tuple[PriceSlot, ...]:
-    """Return today's civil midnight through midnight six local dates later."""
+    """Split source coverage at quarter boundaries across six local dates.
+
+    Keep the supplied values and any partial intervals. Iterate by timestamp so
+    the spring gap and autumn fold have the correct number of quarters.
+    """
     start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    return hourly_prices(slots, start, start + timedelta(days=6))
+    start_at = start.timestamp()
+    end_at = (start + timedelta(days=6)).timestamp()
+    covered_until = start_at
+    result = []
+    for slot in _resolved_prices(slots):
+        left = max(covered_until, slot.start.timestamp())
+        right = min(end_at, slot.end.timestamp())
+        while left < right:
+            next_quarter = start_at + ((left - start_at) // 900 + 1) * 900
+            boundary = min(right, next_quarter)
+            result.append(
+                replace(
+                    slot,
+                    start=datetime.fromtimestamp(left, now.tzinfo),
+                    end=datetime.fromtimestamp(boundary, now.tzinfo),
+                )
+            )
+            left = boundary
+        covered_until = max(covered_until, right)
+    return tuple(result)
 
 
 def parse_dashboard(

@@ -272,26 +272,55 @@ def test_six_days_includes_prior_array_midnight_and_clips_last_day() -> None:
     result = six_day_prices(data.prices.slots, now)
     first = result[0]
     assert first.start == now.replace(hour=0, minute=0)
-    assert first.end == now.replace(hour=1, minute=0)
-    quarters = [s.buy for s in data.prices.slots if first.start <= s.start < first.end]
-    assert len(quarters) == 4
-    assert first.buy == pytest.approx(sum(quarters) / 4)
+    assert first.end == now.replace(hour=0, minute=15)
+    assert first.buy == 0.19391
     assert all(now.date() <= s.start.date() < now.date() + timedelta(days=6) for s in result)
     assert result[-1].end <= now.replace(hour=0, minute=0) + timedelta(days=6)
 
 
-@pytest.mark.parametrize(("day", "hours"), [("2026-03-29", 143), ("2026-10-25", 145)])
-def test_six_days_uses_civil_days_across_dst(day: str, hours: int) -> None:
+@pytest.mark.parametrize(
+    ("day", "quarters", "three_am_count"),
+    [("2026-03-29", 572, 0), ("2026-11-11", 576, 4), ("2026-10-25", 580, 8)],
+)
+def test_six_days_uses_civil_days_across_dst(day: str, quarters: int, three_am_count: int) -> None:
     zone = ZoneInfo("Europe/Helsinki")
     start = datetime.fromisoformat(day).replace(tzinfo=zone)
-    result = six_day_prices(price_slots(start, hours * 4 + 4), start.replace(hour=12))
-    assert len(result) == hours
+    result = six_day_prices(price_slots(start, quarters + 4), start.replace(hour=12))
+    assert len(result) == quarters
     assert result[0].start == start
     assert result[-1].end == start + timedelta(days=6)
-    assert all(s.end.timestamp() - s.start.timestamp() == 3600 for s in result)
+    assert all(s.end.timestamp() - s.start.timestamp() == 900 for s in result)
     first_day_hours = [s.start.hour for s in result if s.start.date() == start.date()]
-    assert first_day_hours.count(3) == (0 if hours == 143 else 2)
-    assert all(s.buy == pytest.approx((4 * i + 2.5) / 100) for i, s in enumerate(result))
+    assert first_day_hours.count(3) == three_am_count
+    assert all(s.buy == (i + 1) / 100 for i, s in enumerate(result))
+
+
+def test_six_days_keeps_quarter_spikes_and_missing_quarters() -> None:
+    start = datetime.fromisoformat("2026-11-11T00:00:00+02:00")
+    slots = (
+        PriceSlot(start, start + timedelta(minutes=15), 0.03),
+        PriceSlot(start + timedelta(minutes=15), start + timedelta(minutes=30), -0.83),
+        PriceSlot(start + timedelta(minutes=45), start + timedelta(hours=1), 0.07),
+    )
+    assert six_day_prices(slots, start) == slots
+
+
+def test_six_days_splits_wider_rows_and_preserves_partial_forecast_and_bounds() -> None:
+    start = datetime.fromisoformat("2026-11-11T00:00:00+02:00")
+    forecast = PriceSlot(
+        start - timedelta(minutes=15), start + timedelta(hours=1), 0.4, True, 0.3, 0.5
+    )
+    official = PriceSlot(start + timedelta(minutes=10), start + timedelta(minutes=20), 0.1)
+    result = six_day_prices((forecast, official), start)
+    assert [slot.start for slot in result] == [
+        start + timedelta(minutes=minute) for minute in (0, 10, 15, 20, 30, 45)
+    ]
+    assert [slot.end for slot in result] == [
+        start + timedelta(minutes=minute) for minute in (10, 15, 20, 30, 45, 60)
+    ]
+    assert [slot.buy for slot in result] == [0.4, 0.1, 0.1, 0.4, 0.4, 0.4]
+    assert [slot.forecast for slot in result] == [True, False, False, True, True, True]
+    assert {(slot.p10, slot.p90) for slot in result if slot.forecast} == {(0.3, 0.5)}
 
 
 def test_overlapping_forecast_is_clipped_around_official_interval() -> None:

@@ -46,9 +46,9 @@ def test_chart_uses_civil_day_duration_across_dst(date: str, hours: int) -> None
     assert start.hour == end.hour == 0
 
 
-def test_chart_scale_includes_negative_prices_but_ignores_uncertainty() -> None:
-    slot = PriceSlot(NOW, NOW.replace(hour=14), -0.031, True, -0.15, 0.47)
-    assert chart_limits((slot,)) == (-10, 20)
+def test_chart_scale_includes_forecast_bounds_and_negative_prices() -> None:
+    slot = PriceSlot(NOW, NOW + timedelta(minutes=15), -0.031, True, -0.15, 0.47)
+    assert chart_limits((slot,)) == (-20, 50)
     assert chart_limits(()) == (0, 20)
 
 
@@ -425,7 +425,7 @@ def test_weekly_chart_shows_live_price_source_legend_and_daily_means(drawn_text)
     labels = [call[1] for call in drawn_text]
     assert [value for value in labels if value.startswith("Next 6")] == ["Next 6 days · c/kWh"]
     assert "now 46.6 c/kWh" in labels
-    assert {"official", "forecast"} <= set(labels)
+    assert {"official", "forecast", "P10\u2013P90"} <= set(labels)
     assert [value for (_, y), value, *_ in drawn_text if y == 907] == [
         "Wed",
         "Thu",
@@ -434,11 +434,11 @@ def test_weekly_chart_shows_live_price_source_legend_and_daily_means(drawn_text)
         "Sun",
         "Mon",
     ]
-    hourly = six_day_prices(data.prices.slots, NOW)
+    quarters = six_day_prices(data.prices.slots, NOW)
     expected = []
     for offset in range(6):
         day = (NOW + timedelta(days=offset)).date()
-        values = [slot.buy * 100 for slot in hourly if slot.start.date() == day]
+        values = [slot.buy * 100 for slot in quarters if slot.start.date() == day]
         average = sum(values) / len(values) if values else None
         expected.append(
             "—" if average is None else f"{average:.0f}" if average >= 10 else f"{average:.1f}"
@@ -467,52 +467,108 @@ def test_past_prices_remain_in_weekly_chart_without_live_price(drawn_text):
     assert next(value for (_, y), value, *_ in drawn_text if y == 950) == "79"
 
 
-@pytest.mark.parametrize(
-    ("buy", "interior"), [(-0.01, 255), (0.04, 221), (0.12, 153), (0.20, 68), (0.30, 0)]
-)
-def test_official_price_tiers_have_gray_outline_and_expected_fill(buy, interior):
-    image = Image.new("L", (100, 100), 255)
-    slot = PriceSlot(NOW, NOW + timedelta(hours=1), buy)
-    _render._bar(ImageDraw.Draw(image), (10, 10, 90, 90), slot, width=3)
-    assert image.getpixel((50, 50)) == interior
-    assert image.getpixel((10, 50)) == 68
-    assert image.getpixel((50, 10)) == 68
-
-
-def test_forecast_bar_has_distinct_fill_and_cap():
-    image = Image.new("L", (100, 100), 255)
-    slot = PriceSlot(NOW, NOW + timedelta(hours=1), 0.3, True)
-    _render._bar(ImageDraw.Draw(image), (10, 10, 90, 90), slot)
-    assert image.getpixel((50, 50)) == 204
-    assert image.getpixel((50, 10)) == 68
-
-
-def test_weekly_chart_preserves_hourly_gaps_and_draws_the_now_marker(monkeypatch):
+def test_weekly_chart_renders_four_distinct_bars_in_each_official_and_forecast_hour(monkeypatch):
     data = build_scenario(FIXTURES, NOW, "normal")
-    start = NOW.replace(hour=0, minute=0)
-    slots = (
-        PriceSlot(start, start + timedelta(hours=1), 0.19),
-        PriceSlot(start + timedelta(hours=2), start + timedelta(hours=3), 0.12, True),
+    start = NOW.replace(hour=1, minute=0)
+    quarter = timedelta(minutes=15)
+    slots = tuple(
+        PriceSlot(start + index * quarter, start + (index + 1) * quarter, buy, index >= 4)
+        for index, buy in enumerate((-0.02, 0.27, 0.08, 0.18, 0.13, 0.04, 0.12, 0.07))
     )
     data = replace(data, prices=Prices(slots))
-    bars = []
-    original = _render._bar
+    official_bars = []
+    forecast_bars = []
+    original = ImageDraw.ImageDraw.rectangle
 
-    def capture_bar(draw, rect, slot):
-        bars.append((rect, slot.forecast))
-        original(draw, rect, slot)
+    def capture_bar(draw, rect, *args, **kwargs):
+        if rect[1] >= 686 and rect[3] - rect[1] > 1:
+            assert kwargs.get("outline") is None
+            bars = forecast_bars if kwargs.get("fill") == 238 else official_bars
+            bars.append((rect, kwargs.get("fill")))
+        original(draw, rect, *args, **kwargs)
 
-    monkeypatch.setattr(_render, "_bar", capture_bar)
+    monkeypatch.setattr(ImageDraw.ImageDraw, "rectangle", capture_bar)
     image = Image.new("L", (1072, 1448), 255)
     _render._six_days(ImageDraw.Draw(image), data, NOW)
-    assert len(bars) == 2
-    (first, first_forecast), (second, second_forecast) = bars
-    assert not first_forecast and second_forecast
-    assert second[0] - first[2] >= 7
-    assert image.getpixel((first[2] + 3, 840)) == 255
+    for entries in (official_bars, forecast_bars):
+        assert len(entries) == 4
+        assert len({y0 for (_, y0, _, _), _ in entries}) == 4
+        for (previous, _), (following, _) in pairwise(entries):
+            assert previous[2] + 1 == following[0]
+        for (x0, y0, x1, y1), fill in entries:
+            assert 0 <= x1 - x0 <= 1
+            for x in range(x0, x1 + 1):
+                assert image.getpixel((x, (y0 + y1) // 2)) == fill
+    assert [fill for _, fill in official_bars] == [204, 0, 119, 68]
+    assert official_bars[0][0][3] > 836  # A visible negative price below the zero line.
+    assert official_bars[1][0][1] == 701  # The adjacent 27 c/kWh quarter retains its spike.
+
+
+def test_forecast_ranges_show_both_halves_and_preserve_missing_bounds_and_gaps():
+    data = build_scenario(FIXTURES, NOW, "normal")
+    start = NOW.replace(hour=1, minute=0)
+    quarter = timedelta(minutes=15)
+    slots = (
+        PriceSlot(start, start + quarter, 0.10, True, 0.05, 0.15),
+        PriceSlot(start + quarter, start + 2 * quarter, -0.10, True, -0.15, -0.05),
+        PriceSlot(start + 2 * quarter, start + 3 * quarter, -0.10, True, -10),
+    )
+    data = replace(data, prices=Prices(slots))
+    image = Image.new("L", (1072, 1448), 255)
+    _render._six_days(ImageDraw.Draw(image), data, NOW)
+
+    def column(index):
+        return round(88 + (1044 - 88) * (4 + index) / (6 * 24 * 4))
+
+    positive, negative, missing, gap = (column(index) for index in range(4))
+    assert image.getpixel((positive, 720)) == 204  # Band above a positive center.
+    assert image.getpixel((positive, 736)) == 68
+    assert image.getpixel((positive, 737)) == 68
+    assert image.getpixel((positive, 750)) == 170  # Band between center and zero.
+    assert image.getpixel((positive, 770)) == 238  # Bar beyond the band.
+    assert image.getpixel((negative, 820)) == 170
+    assert image.getpixel((negative, 835)) == 68
+    assert image.getpixel((negative, 836)) == 68
+    assert image.getpixel((negative, 847)) == 204
+    assert image.getpixel((missing, 820)) == 238
+    assert image.getpixel((missing, 836)) == 68
+    assert image.getpixel((missing, 847)) == 255
+    assert image.getpixel((gap, 820)) == 255
+    assert image.getpixel((gap, 847)) == 255
+
+
+def test_forecast_ranges_need_finite_ordered_distinct_bounds():
+    slot = PriceSlot(NOW, NOW + timedelta(minutes=15), 0.12, True, None, 2)
+    for p10, p90 in [(None, 2), (-2, None), (2, -2), (2, 2), (-2, float("inf"))]:
+        assert chart_limits((replace(slot, p10=p10, p90=p90),)) == (0, 20)
+
+
+def test_weekly_chart_time_weights_partial_prices_on_both_sides_of_midnight(drawn_text):
+    data = build_scenario(FIXTURES, NOW, "normal")
+    start, midnight = day_bounds(NOW)
+    minute = timedelta(minutes=1)
+    slots = (
+        PriceSlot(start - 5 * minute, start + 5 * minute, 0.40),
+        PriceSlot(start + 5 * minute, start + 15 * minute, 0.10, True),
+        PriceSlot(midnight - 10 * minute, midnight + 10 * minute, 0.20, True),
+        PriceSlot(midnight + 10 * minute, midnight + 15 * minute, 0.50),
+    )
+    _render.render_dashboard(replace(data, prices=Prices(slots)), now=NOW)
+    averages = [value for (_, y), value, *_ in drawn_text if y == 950]
+    assert averages == ["20", "30", "—", "—", "—", "—"]
+
+
+def test_weekly_chart_draws_a_narrow_now_marker():
+    data = build_scenario(FIXTURES, NOW, "normal")
+    start = NOW.replace(hour=0, minute=0)
+    image = Image.new("L", (1072, 1448), 255)
+    data = replace(data, prices=Prices())
+    _render._six_days(ImageDraw.Draw(image), data, NOW)
     marker = round(88 + (1044 - 88) * (NOW.timestamp() - start.timestamp()) / (6 * 86400))
     assert image.getpixel((marker, 675)) == 0
-    assert image.getpixel((marker, 800)) == 0
+    assert image.getpixel((marker, 698)) == 255
+    assert image.getpixel((marker, 696)) == 68
+    assert image.getpixel((marker + 1, 696)) == 255
 
 
 @pytest.mark.parametrize(
