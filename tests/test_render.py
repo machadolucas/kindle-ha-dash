@@ -504,7 +504,29 @@ def test_weekly_chart_renders_four_distinct_bars_in_each_official_and_forecast_h
     assert official_bars[1][0][1] == 701  # The adjacent 27 c/kWh quarter retains its spike.
 
 
-def test_forecast_ranges_show_both_halves_and_preserve_missing_bounds_and_gaps():
+def _weekly_ticks(drawn_text):
+    return [call for call in drawn_text if 686 <= call[0][1] <= 886]
+
+
+@pytest.mark.parametrize(("buy", "first_tick"), [(0.44, "0"), (-0.15, "-20"), (-10.0, "-850")])
+def test_weekly_plot_widens_to_measured_tick_labels(buy, first_tick, drawn_text):
+    data = build_scenario(FIXTURES, NOW, "normal")
+    slot = PriceSlot(NOW, NOW + timedelta(minutes=15), buy)
+    image = Image.new("L", (1072, 1448), 255)
+    _render._six_days(ImageDraw.Draw(image), replace(data, prices=Prices((slot,))), NOW)
+    ticks = _weekly_ticks(drawn_text)
+    assert ticks[0][1] == first_tick
+    label_edges = [bounds[0] for *_, bounds in ticks]
+    assert min(label_edges) == pytest.approx(8, abs=1)
+    left = ticks[0][0][0] + 6
+    assert left < 88
+    assert image.getpixel((left - 1, 891)) == 255
+    assert image.getpixel((left, 891)) == 170
+    assert image.getpixel((1063, 891)) == 170
+    assert image.getpixel((1064, 891)) == 255
+
+
+def test_forecast_ranges_show_both_halves_and_preserve_missing_bounds_and_gaps(drawn_text):
     data = build_scenario(FIXTURES, NOW, "normal")
     start = NOW.replace(hour=1, minute=0)
     quarter = timedelta(minutes=15)
@@ -516,9 +538,10 @@ def test_forecast_ranges_show_both_halves_and_preserve_missing_bounds_and_gaps()
     data = replace(data, prices=Prices(slots))
     image = Image.new("L", (1072, 1448), 255)
     _render._six_days(ImageDraw.Draw(image), data, NOW)
+    left = _weekly_ticks(drawn_text)[0][0][0] + 6
 
     def column(index):
-        return round(88 + (1044 - 88) * (4 + index) / (6 * 24 * 4))
+        return round(left + (1063 - left) * (4 + index) / (6 * 24 * 4))
 
     positive, negative, missing, gap = (column(index) for index in range(4))
     assert image.getpixel((positive, 720)) == 204  # Band above a positive center.
@@ -558,13 +581,14 @@ def test_weekly_chart_time_weights_partial_prices_on_both_sides_of_midnight(draw
     assert averages == ["20", "30", "—", "—", "—", "—"]
 
 
-def test_weekly_chart_draws_a_narrow_now_marker():
+def test_weekly_chart_draws_a_narrow_now_marker(drawn_text):
     data = build_scenario(FIXTURES, NOW, "normal")
     start = NOW.replace(hour=0, minute=0)
     image = Image.new("L", (1072, 1448), 255)
     data = replace(data, prices=Prices())
     _render._six_days(ImageDraw.Draw(image), data, NOW)
-    marker = round(88 + (1044 - 88) * (NOW.timestamp() - start.timestamp()) / (6 * 86400))
+    left = _weekly_ticks(drawn_text)[0][0][0] + 6
+    marker = round(left + (1063 - left) * (NOW.timestamp() - start.timestamp()) / (6 * 86400))
     assert image.getpixel((marker, 675)) == 0
     assert image.getpixel((marker, 698)) == 255
     assert image.getpixel((marker, 696)) == 68

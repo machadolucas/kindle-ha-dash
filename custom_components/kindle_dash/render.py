@@ -360,8 +360,13 @@ def _six_days(draw: ImageDraw.ImageDraw, data: DashboardData, now: datetime) -> 
     _, end = day_bounds(now, 5)
     start_ts, end_ts = start.timestamp(), end.timestamp()
     low, high = chart_limits(slots)
-    tick_width = max(_font(30).getlength(str(tick)) for tick in (low, high))
-    left, right, top, bottom = max(88, ceil(40 + tick_width)), 1044, 686, 886
+    step = 10 * ceil((high - low) / 60)
+    ticks = range(ceil(low / step) * step, high + 1, step)
+    tick_font = _font(30)
+    tick_width = max(-tick_font.getbbox(str(tick), anchor="rm")[0] for tick in ticks)
+    tick_gutter = 6
+    left = 8 + ceil(tick_width) + tick_gutter
+    right, top, bottom = 1063, 686, 886
 
     def xp(instant: datetime) -> float:
         return left + (instant.timestamp() - start_ts) / (end_ts - start_ts) * (right - left)
@@ -369,11 +374,10 @@ def _six_days(draw: ImageDraw.ImageDraw, data: DashboardData, now: datetime) -> 
     def yp(value: float) -> int:
         return round(bottom - (value - low) / (high - low) * (bottom - top))
 
-    step = 10 * ceil((high - low) / 60)
-    for tick in range(ceil(low / step) * step, high + 1, step):
+    for tick in ticks:
         yy = yp(tick)
         draw.line((left, yy, right, yy), fill=221)
-        _text(draw, (left - 12, yy), str(tick), 30, anchor="rm")
+        _text(draw, (left - tick_gutter, yy), str(tick), 30, anchor="rm")
     zero = yp(0)
     draw.line((left, zero, right, zero), fill=136)
     for offset in range(7):
