@@ -45,9 +45,17 @@ jobs:
           python-version: '3.14.10'
       - name: Test the minimum supported Home Assistant release
         run: |
-          minimum=$(jq -r .homeassistant hacs.json)
-          echo "homeassistant==$minimum" > "$RUNNER_TEMP/minimum-core.txt"
+          minimum=$(jq -er .homeassistant hacs.json)
+          overrides="$RUNNER_TEMP/minimum-core.txt"
           uv venv
-          uv pip install --no-config --group dev --overrides "$RUNNER_TEMP/minimum-core.txt"
+          uv pip install --no-config --no-deps "homeassistant==$minimum"
+
+          # The test plugin targets an older Core and leaves habluetooth unpinned.
+          # Require both pins from the release under test before resolving the suite.
+          echo "homeassistant==$minimum" > "$overrides"
+          for package in SQLAlchemy habluetooth; do
+            grep -i "^$package==" .venv/lib/python*/site-packages/homeassistant/package_constraints.txt >> "$overrides"
+          done
+          uv pip install --no-config --group dev --overrides "$overrides"
           .venv/bin/python -c "from importlib.metadata import version; assert version('homeassistant') == '$minimum'"
           .venv/bin/python -m pytest

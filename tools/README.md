@@ -29,8 +29,11 @@ without Home Assistant installed.
 ## Temporary test-plugin compatibility boundary
 
 Plugin 0.13.375 targets HA 2026.10.4. The development lock uses the December Core
-and its SQLAlchemy pin. CI also installs the minimum Core version declared in
-`hacs.json` with that release's own recorder dependencies. Both run the same suite.
+and its SQLAlchemy pin. For the minimum Core in `hacs.json`, CI reads the
+SQLAlchemy and `habluetooth` pins from that release's `package_constraints.txt`
+before resolving the test dependencies. This keeps the recorder compatible and
+preserves the `recover_adapter` hook the plugin patches during setup. Both
+environments run the same suite.
 
 `tests/conftest.py` supplies two import adapters:
 
