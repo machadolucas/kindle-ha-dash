@@ -3,7 +3,7 @@
 Turn an old, jailbroken Kindle into a low-power e-ink dashboard for Home Assistant.
 
 - **`custom_components/kindle_dash`** — a Home Assistant integration that draws a 1072×1448 grayscale PNG (weather, dishwasher timing, a six-day chart of 15-minute household electricity prices and Wattcast’s Finnish market outlook) and serves it to the Kindle. It also tells the Kindle how long to sleep, and exposes the Kindle's battery and a "stopped checking in" problem sensor.
-- **`kindle/`** — a KUAL extension for the Kindle (tested target: Paperwhite 3 / 7th gen). It wakes on an RTC alarm, turns wifi on only to fetch the image, displays it and suspends again.
+- **`kindle/`** — a shell client for the Kindle (tested target: Paperwhite 3, 7th gen). Install its library scriptlets over USB. It wakes on an RTC alarm, turns on Wi-Fi to fetch the image, displays it and suspends again.
 
 ![Preview](docs/preview.png)
 
@@ -22,7 +22,7 @@ Open `out/preview.png` to see your edits. Use `--all` to generate the full set o
 ## Requirements
 
 - Home Assistant 2026.11 or newer.
-- A jailbroken Kindle with KUAL (and SSH for installing/debugging).
+- A jailbroken Kindle with support for [library scriptlets and USB installation](kindle/README.md).
 - Entities for weather, 15-minute electricity prices (`data_today` / `data_tomorrow` lists of `{start, end, buy}`) and a [load-scheduler](https://github.com/machadolucas/ha-load-scheduler) schedule sensor for the dishwasher. For the optional market explanation below the chart, select a Wattcast outlook sensor with an English headline and explanation. The default is `sensor.wattcast_fi_outlook`. All entity IDs are configurable.
 
 ## Install the integration (HACS)
@@ -60,7 +60,7 @@ See [kindle/README.md](kindle/README.md).
 
 ## Development
 
-See [tools/README.md](tools/README.md) for tests and offline previews.
+See the [contributor guide](AGENTS.md) and [offline preview instructions](tools/README.md).
 
 ## License
 

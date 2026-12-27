@@ -12,6 +12,7 @@ uv sync --locked
 uv run ruff check
 uv run mypy
 uv run pytest
+sh kindle/tests/run.sh
 uv run python tools/preview.py --fixtures tests/fixtures --now 2026-11-11T14:31:00+02:00 --out out/preview.png
 uv run python tools/preview.py --fixtures tests/fixtures --now 2026-11-11T14:31:00+02:00 --next-wake-minutes 45 --out out/preview.png
 uv run python tools/preview.py --fixtures tests/fixtures --now 2026-11-11T14:31:00+02:00 --all
@@ -45,6 +46,7 @@ Third-party HA/aiohttp/backoff deprecation warnings are visible in pytest output
 ## Validation
 
 `.github/workflows/validate.yml` runs official hassfest, HACS integration validation,
-Ruff, mypy, pytest, and all preview scenarios. The tests use local HA fixtures and
-an unauthenticated loopback HTTP client, never an external Home Assistant or a
-Kindle on the network.
+Ruff, mypy, pytest, the mocked Kindle shell tests and all preview scenarios. It
+also tests the minimum Core release from `hacs.json` and uploads the rendered
+PNG previews. The HA tests use local fixtures and a loopback HTTP client.
+The shell tests replace Kindle hardware commands with local fakes.
